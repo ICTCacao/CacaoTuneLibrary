@@ -17,12 +17,14 @@ final class DownloadJob: Identifiable {
     let url: String
     var title: String?
     var uploader: String?
+    var channelID: String?             // チャンネル ID（お気に入りに登録するとき使う）
     var playlistTitle: String?         // 再生リストなら、その名前
     var itemIndex: Int?                // 再生リストの何曲目か
     var itemCount: Int?                // 再生リストの全曲数
     var state: State = .waiting
     var progress: Double = 0           // 0...1（取得中のみ意味を持つ）
     var files: [URL] = []              // できあがった音声ファイル
+    var videoIDs: [String] = []        // 保存できた動画の ID
     var errorCount = 0                 // 再生リストの中で保存できなかった曲数
     var lastError: String?             // その理由（最後のもの）
     var thumbnail: NSImage?            // 一覧に出すカバー画像

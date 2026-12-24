@@ -42,6 +42,11 @@ struct CacaoTuneLibraryApp: App {
                 .onAppear { AppDelegate.model = model }
         }
         .defaultSize(width: 720, height: 520)
+        Window("お気に入りチャンネル", id: "favorites") {
+            FavoritesView()
+                .environment(model)
+        }
+        .defaultSize(width: 860, height: 600)
         Window("ファイル名を整える", id: "rename") {
             RenameView()
                 .environment(model)
@@ -72,11 +77,25 @@ struct CacaoTuneLibraryApp: App {
                 Button("保存先を Finder で開く") { model.revealFolder() }
                     .keyboardShortcut("o", modifiers: [.command, .shift])
                 Divider()
+                FavoritesMenuButtons(model: model)
+                Divider()
                 RenameMenuButton()
                 Button("直下の曲をチャンネルのフォルダに振り分ける") { model.sortIntoChannelFolders() }
                 Button("保存先に残ったカバー画像（jpg）を片づける") { model.tidyFolder() }
             }
         }
+    }
+}
+
+/// お気に入りチャンネルの窓を開く・新着を確認する
+private struct FavoritesMenuButtons: View {
+    @Environment(\.openWindow) private var openWindow
+    let model: AppModel
+    var body: some View {
+        Button("お気に入りチャンネル…") { openWindow(id: "favorites") }
+            .keyboardShortcut("f", modifiers: [.command, .shift])
+        Button("お気に入りの新着を確認") { openWindow(id: "favorites"); model.checkFavorites() }
+            .disabled(model.favorites.channels.isEmpty || model.favorites.isChecking || model.ytdlp == nil)
     }
 }
 

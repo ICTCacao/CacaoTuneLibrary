@@ -107,6 +107,9 @@ struct SearchRow: View {
                 .lineLimit(1)
             }
             Spacer()
+            if let id = result.channelID {
+                FavoriteStar(channelID: id).buttonStyle(.borderless)
+            }
             if model.isQueued(result) {
                 Label("追加済み", systemImage: "checkmark")
                     .font(.callout)

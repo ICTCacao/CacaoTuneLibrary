@@ -7,6 +7,7 @@ struct SearchResult: Identifiable, Equatable {
     let channel: String?
     let duration: Int?       // 秒
     let viewCount: Int?
+    let channelID: String?   // 共同投稿などでは取れないことがある
 
     var url: String { "https://www.youtube.com/watch?v=\(id)" }
     var thumbnailURL: URL? { URL(string: "https://i.ytimg.com/vi/\(id)/mqdefault.jpg") }
@@ -38,6 +39,7 @@ struct SearchResult: Identifiable, Equatable {
         channel = (f[2].isEmpty || f[2] == "NA") ? nil : f[2]
         duration = Int(f[3])
         viewCount = Int(f[4])
+        channelID = f.count > 5 && !f[5].isEmpty ? f[5] : nil
     }
 
     /// yt-dlp に渡す引数。`ytsearchN:語` で YouTube を検索し、1 件 1 行で出す
@@ -45,7 +47,7 @@ struct SearchResult: Identifiable, Equatable {
         [
             "--no-update", "--no-warnings", "--no-colors",
             "--flat-playlist", "--skip-download",
-            "--print", "%(id)s\t%(title)s\t%(channel,uploader|)s\t%(duration|)s\t%(view_count|)s",
+            "--print", "%(id)s\t%(title)s\t%(channel,uploader|)s\t%(duration|)s\t%(view_count|)s\t%(channel_id|)s",
             "--", "ytsearch\(count):\(query)",
         ]
     }

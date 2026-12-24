@@ -45,6 +45,14 @@ struct ContentView: View {
                     .pickerStyle(.segmented)
                     .frame(width: 160)
                     .help(AudioFormat(rawValue: format)?.note ?? "")
+                    Button {
+                        openWindow(id: "favorites")
+                    } label: {
+                        let n = model.newVideos().count
+                        Label(n > 0 ? "お気に入り（新着 \(n)）" : "お気に入り", systemImage: n > 0 ? "star.fill" : "star")
+                    }
+                    .fixedSize()
+                    .help("登録したチャンネルの新着だけを保存する（⇧⌘F）")
                     Spacer()
                     Text("保存先:")
                         .foregroundStyle(.secondary)
@@ -116,6 +124,9 @@ struct ContentView: View {
             urlFocused = true
             // 動作確認用: 環境変数に検索語があれば、起動と同時に検索窓を開く
             if let q = ProcessInfo.processInfo.environment["CACAOTUNELIBRARY_SEARCH"], !q.isEmpty { model.search(q) }
+            model.checkFavoritesOnLaunch()
+            // 動作確認用: 登録の置き場所を差し替えたときは、お気に入りの窓も開く
+            if FavoritesModel.testFile != nil { openWindow(id: "favorites") }
             // 動作確認用: 起動と同時に「曲の情報を整える」窓を開く
             if ProcessInfo.processInfo.environment["CACAOTUNELIBRARY_TAGS"] != nil { openWindow(id: "tags") }
         }
@@ -251,6 +262,9 @@ struct JobRow: View {
                     model.retry(job)
                 } label: { Image(systemName: "arrow.clockwise") }
                     .help("やり直す")
+            }
+            if let id = job.channelID {
+                FavoriteStar(channelID: id)
             }
             Button {
                 showLog.toggle()

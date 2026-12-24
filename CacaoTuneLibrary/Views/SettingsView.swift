@@ -10,6 +10,7 @@ struct SettingsView: View {
     @AppStorage(Prefs.idInFilename) private var idInFilename = false
     @AppStorage(Prefs.channelFolders) private var channelFolders = true
     @AppStorage(Prefs.albumName) private var albumName = AppInfo.name
+    @AppStorage(Prefs.checkFavorites) private var checkFavorites = true
     @AppStorage(Prefs.ytdlpPath) private var ytdlpPath = ""
     @AppStorage(Prefs.ffmpegPath) private var ffmpegPath = ""
     @State private var updating = false
@@ -45,6 +46,9 @@ struct SettingsView: View {
                 Text("再生リストそのものの URL（youtube.com/playlist?list=…）は、この設定に関係なく全曲を保存します。")
                     .font(.caption).foregroundStyle(.secondary)
                 Toggle("ファイル名の末尾に動画 ID を付ける（同じ題名の曲がぶつからない）", isOn: $idInFilename)
+            }
+            Section("お気に入りチャンネル") {
+                Toggle("起動したときに新着を確認する（保存はしない）", isOn: $checkFavorites)
             }
             Section("道具（yt-dlp・ffmpeg）") {
                 LabeledContent("yt-dlp") {

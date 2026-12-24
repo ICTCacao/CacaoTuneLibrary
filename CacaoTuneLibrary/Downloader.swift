@@ -47,6 +47,7 @@ final class Downloader {
             "--print", "before_dl:UPLOADER\t%(uploader,channel)s",
             "--print", "before_dl:ITEM\t%(playlist_index|)s\t%(playlist_count|)s\t%(playlist_title|)s",
             "--print", "after_move:FILE\t%(filepath)s",
+            "--print", "after_move:ID\t%(id)s",
             "--no-write-playlist-metafiles",   // 再生リスト自体のサムネイルは書かない
             "-x", "--audio-format", o.format.rawValue,
             "--embed-metadata", "--embed-thumbnail",
@@ -157,6 +158,8 @@ final class Downloader {
             job.files.append(url)
             job.progress = 1
             job.state = .running("保存中")
+        } else if t.hasPrefix("ID\t") {
+            job.videoIDs.append(String(t.dropFirst(3)))
         } else if let m = percentRegex.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)),
                   let r = Range(m.range(at: 1), in: t), let v = Double(t[r]) {
             job.progress = min(1, v / 100)

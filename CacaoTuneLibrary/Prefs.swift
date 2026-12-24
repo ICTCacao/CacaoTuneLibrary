@@ -11,6 +11,7 @@ enum Prefs {
     static let idInFilename = "idInFilename"       // ファイル名に動画 ID を付ける（同名曲の衝突よけ）
     static let channelFolders = "channelFolders"   // 保存先の中にチャンネル名のフォルダを作って分ける
     static let albumName = "albumName"             // 保存した曲に入れるアルバム名（空なら入れない）
+    static let checkFavorites = "checkFavoritesOnLaunch"   // 起動したときにお気に入りの新着を確認する
     static let ytdlpPath = "ytdlpPath"             // 空なら自動検出
     static let ffmpegPath = "ffmpegPath"           // 空なら自動検出
 
@@ -39,6 +40,7 @@ enum Prefs {
             idInFilename: false,
             channelFolders: true,
             albumName: AppInfo.name,
+            checkFavorites: true,
             ytdlpPath: "",
             ffmpegPath: "",
         ])

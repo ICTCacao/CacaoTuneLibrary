@@ -11,6 +11,8 @@ final class AppModel {
     var ffmpeg: URL?
     var ytdlpVersion: String?
 
+    let favorites = FavoritesModel()
+
     private var downloader: Downloader?
     private var current: DownloadJob?
     /// 待機中の行に題名を出すための軽い問い合わせ（1 件ずつ・ダウンロードとは別に動く）
@@ -137,11 +139,66 @@ final class AppModel {
         if let job = jobs.first(where: { $0.url == result.url }) {
             if job.title == nil { job.title = result.title }
             if job.uploader == nil { job.uploader = result.channel }
+            if job.channelID == nil { job.channelID = result.channelID }
         }
     }
     /// もう一覧に入っているか（検索結果に「追加済み」を出す）
     func isQueued(_ result: SearchResult) -> Bool {
         jobs.contains(where: { $0.url == result.url })
+    }
+
+    // MARK: お気に入りチャンネル
+
+    func addFavorite(_ input: String, onDone: ((String?) -> Void)? = nil) {
+        guard let ytdlp else { return }
+        favorites.add(input, root: folder, ytdlp: ytdlp, onDone: onDone)
+    }
+
+    /// 保存先のフォルダ（チャンネル名）から登録する
+    func addFavorites(folders: [String]) {
+        guard let ytdlp else { return }
+        favorites.add(folders: folders, root: folder, ytdlp: ytdlp)
+    }
+
+    /// 新着を確認する（保存はしない）
+    func checkFavorites(only id: String? = nil) {
+        guard let ytdlp else { return }
+        favorites.check(only: id, ytdlp: ytdlp)
+    }
+
+    /// 起動したときの確認（設定で止められる）
+    func checkFavoritesOnLaunch() {
+        if UserDefaults.standard.bool(forKey: Prefs.checkFavorites) { checkFavorites() }
+    }
+
+    /// その動画の、いま動いている（待機中・保存中の）行
+    func activeJob(for video: ChannelVideo) -> DownloadJob? {
+        jobs.first { $0.url == video.url && $0.isActive }
+    }
+
+    /// 新着のうち、まだ保存の一覧に入れていないもの。`channelID` が nil ならすべてのチャンネル
+    func newVideos(in channelID: String? = nil) -> [(channel: FavoriteChannel, video: ChannelVideo)] {
+        let active = Set(jobs.filter(\.isActive).map(\.url))
+        var ids = Set<String>()   // 共同投稿で 2 つのチャンネルに出る動画は 1 回だけ
+        return favorites.channels.filter { channelID == nil || $0.id == channelID }
+            .flatMap { c in c.newVideos.map { (c, $0) } }
+            .filter { !active.contains($0.1.url) && ids.insert($0.1.id).inserted }
+    }
+
+    /// 新着だけをまとめて保存する。古いものから順に入れる（一覧では新しいものが上になる）
+    func saveNew(in channelID: String? = nil) {
+        for n in newVideos(in: channelID).reversed() { save(n.video, from: n.channel) }
+    }
+
+    func save(_ video: ChannelVideo, from channel: FavoriteChannel) {
+        guard activeJob(for: video) == nil else { return }
+        // 前に失敗・中止した行が残っていれば、二重に並べずその行をやり直す
+        if let old = jobs.first(where: { $0.url == video.url && $0.state != .done }) { retry(old); return }
+        enqueue(video.url)
+        guard let job = jobs.first(where: { $0.url == video.url }) else { return }
+        if job.title == nil { job.title = video.title }
+        if job.uploader == nil { job.uploader = channel.name }
+        if job.channelID == nil { job.channelID = channel.id }
     }
 
     func addFromClipboard() {
@@ -185,7 +242,7 @@ final class AppModel {
             "--no-update", "--no-warnings", "--no-colors",
             "--flat-playlist", "--skip-download", "-I", "1",
             whole ? "--yes-playlist" : "--no-playlist",
-            "--print", "%(playlist_title|)s\t%(title)s\t%(playlist_channel,playlist_uploader,channel,uploader|)s\t%(thumbnail|)s\t%(id|)s",
+            "--print", "%(playlist_title|)s\t%(title)s\t%(playlist_channel,playlist_uploader,channel,uploader|)s\t%(thumbnail|)s\t%(id|)s\t%(playlist_channel_id,channel_id|)s",
             "--", job.url,
         ]
         prefetchQueue.async { [weak self] in
@@ -202,6 +259,7 @@ final class AppModel {
                 if job.playlistTitle == nil { job.playlistTitle = playlistTitle }
                 if job.title == nil { job.title = title }
                 if job.uploader == nil { job.uploader = uploader }
+                if job.channelID == nil, f.count > 5, !f[5].isEmpty { job.channelID = f[5] }
             }
             guard let u = URL(string: thumb) else { return }
             URLSession.shared.dataTask(with: u) { data, _, _ in
@@ -244,6 +302,7 @@ final class AppModel {
         job.state = .running("準備中")
         dl.start(job: job, options: opts) { [weak self] error in
             guard let self else { return }
+            self.favorites.markSaved(job.videoIDs)   // 途中で中止・失敗しても、できた曲ぶんは保存済みにする
             if error == "中止" {
                 job.state = .cancelled
             } else if job.files.isEmpty {
@@ -292,6 +351,7 @@ final class AppModel {
         job.state = .waiting
         job.progress = 0
         job.files = []
+        job.videoIDs = []
         job.log = []
         job.errorCount = 0
         job.lastError = nil
