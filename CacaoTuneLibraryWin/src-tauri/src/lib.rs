@@ -372,6 +372,42 @@ fn search_override() -> Option<String> {
     std::env::var("CACAOTUNELIBRARY_SEARCH").ok().filter(|s| !s.is_empty())
 }
 
+/// お気に入りチャンネルの登録を置くファイル。動作確認用に環境変数 CACAOTUNELIBRARY_FAVORITES で差し替えられる
+fn favorites_file(app: &AppHandle) -> Result<PathBuf, String> {
+    if let Some(p) = favorites_override() { return Ok(PathBuf::from(p)); }
+    app.path().app_local_data_dir().map(|d| d.join("favorites.json")).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn favorites_override() -> Option<String> {
+    std::env::var("CACAOTUNELIBRARY_FAVORITES").ok().filter(|s| !s.is_empty())
+}
+
+/// 登録を読む。まだ無ければ None。壊れていて読めないファイルは、上書きしないように名前を変えて残す
+#[tauri::command]
+fn load_favorites(app: AppHandle) -> Result<Option<String>, String> {
+    let file = favorites_file(&app)?;
+    let bytes = match std::fs::read(&file) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{}: {}", file.display(), e)),
+    };
+    let ok = serde_json::from_slice::<serde_json::Value>(&bytes).map(|v| v["channels"].is_array() && v["saved"].is_array()).unwrap_or(false);
+    if ok { return Ok(String::from_utf8(bytes).ok()); }
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    std::fs::rename(&file, file.with_extension(format!("broken-{stamp}.json"))).map_err(|e| e.to_string())?;
+    Ok(None)
+}
+
+/// 登録を書く。途中で落ちても壊れないように、隣に書いてから置き換える
+#[tauri::command]
+fn save_favorites(app: AppHandle, json: String) -> Result<(), String> {
+    let file = favorites_file(&app)?;
+    if let Some(dir) = file.parent() { std::fs::create_dir_all(dir).map_err(|e| e.to_string())?; }
+    let tmp = file.with_extension("tmp");
+    std::fs::write(&tmp, json).and_then(|_| std::fs::rename(&tmp, &file)).map_err(|e| format!("{}: {}", file.display(), e))
+}
+
 /// エクスプローラ（Finder）でそのファイルを選んで見せる
 #[tauri::command]
 async fn reveal(path: String) -> Result<(), String> {
@@ -402,7 +438,8 @@ pub fn run() {
         .manage(Running::default())
         .invoke_handler(tauri::generate_handler![
             tool_status, run_capture, start_download, cancel_download, install_tools,
-            scan_library, move_files, path_exists, ensure_dir, remove_file, default_folder, folder_override, search_override, reveal
+            scan_library, move_files, path_exists, ensure_dir, remove_file, default_folder, folder_override, search_override, reveal,
+            favorites_override, load_favorites, save_favorites
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

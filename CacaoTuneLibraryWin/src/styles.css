@@ -13,7 +13,7 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); }
 .row { display: flex; align-items: center; gap: 8px; }
 .row.end { justify-content: flex-end; margin-top: 12px; }
 .spacer { flex: 1; }
-.label { color: var(--dim); }
+.label { color: var(--dim); white-space: nowrap; }
 .label.w { width: 60px; }
 .path { color: var(--fg); max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .path.small { font-size: 12px; font-weight: normal; color: var(--dim); margin-left: 10px; max-width: 420px; }
@@ -75,3 +75,23 @@ progress { width: 220px; height: 6px; accent-color: var(--accent); }
 .rn .name input:hover, .rn .name input:focus { border-color: var(--line); background: var(--panel); }
 .rn .ext { color: var(--dim); }
 .rn .idtag { color: var(--faint); font-size: 11px; }
+
+.star { color: var(--dim); }
+.star.on, .star.on:disabled { color: #f2c230; opacity: 1; }
+.input button, .fv button, .footer button { white-space: nowrap; flex: none; }
+.input .seg { flex: none; }
+.input .path { min-width: 60px; }
+.fv { flex: 1; min-height: 200px; display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.fv .side { flex: 0 0 230px; border-right: 1px solid var(--line); background: var(--panel); padding: 6px; }
+.fvmain { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.fvhead { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.fvhead .body { flex: 1; min-width: 0; }
+.side h4 { margin: 12px 6px 4px; font-size: 11px; color: var(--dim); }
+.side .fold { display: flex; align-items: center; padding-left: 8px; }
+.side .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.side button.chan { display: flex; width: 100%; gap: 6px; border: none; background: none; padding: 6px 8px; }
+.side button.chan:hover { background: var(--line); }
+.side button.chan.on { background: var(--accent); color: #fff; }
+.side .cnt { font-size: 11px; opacity: .75; }
+.badge { background: var(--accent); color: #fff; border-radius: 8px; padding: 1px 6px; font-size: 10px; margin-right: 6px; }
+.sr button { white-space: nowrap; }

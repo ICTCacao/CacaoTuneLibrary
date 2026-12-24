@@ -4,8 +4,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { sep } from "@tauri-apps/api/path";
 import { open as openDialog, ask, message } from "@tauri-apps/plugin-dialog";
-import { openPath } from "@tauri-apps/plugin-opener";
+import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import { readText } from "@tauri-apps/plugin-clipboard-manager";
+
+import { Favorites, blockedReason, channelURL, videoURL, type ChannelVideo, type FavoriteChannel } from "./favorites";
 
 // ---------------------------------------------------------------- 設定
 type CoverMode = "pad" | "crop" | "none";
@@ -19,12 +21,13 @@ interface Settings {
   idInFilename: boolean;
   channelFolders: boolean;
   albumName: string;
+  checkFavorites: boolean;
   ytdlpPath: string;
   ffmpegPath: string;
 }
 const DEFAULTS: Settings = {
   folder: "", format: "m4a", coverMode: "pad", keepThumbnail: false, wholePlaylist: false,
-  idInFilename: false, channelFolders: true, albumName: "CacaoTuneLibrary", ytdlpPath: "", ffmpegPath: "",
+  idInFilename: false, channelFolders: true, albumName: "CacaoTuneLibrary", checkFavorites: true, ytdlpPath: "", ffmpegPath: "",
 };
 let settings: Settings = loadSettings();
 function loadSettings(): Settings {
@@ -86,12 +89,14 @@ class Job {
   id = crypto.randomUUID();
   title?: string;
   uploader?: string;
+  channelID?: string;          // お気に入りに登録するとき使う
   playlistTitle?: string;
   itemIndex?: number;
   itemCount?: number;
   state: JobState = { kind: "waiting" };
   progress = 0;
   files: string[] = [];
+  videoIDs: string[] = [];     // 保存できた動画の ID
   thumb?: string;
   log: string[] = [];
   errorCount = 0;
@@ -171,6 +176,7 @@ function downloadArgs(url: string): string[] {
     "--print", "before_dl:UPLOADER\t%(uploader,channel)s",
     "--print", "before_dl:ITEM\t%(playlist_index|)s\t%(playlist_count|)s\t%(playlist_title|)s",
     "--print", "after_move:FILE\t%(filepath)s",
+    "--print", "after_move:ID\t%(id)s",
     "--no-write-playlist-metafiles",
     "-x", "--audio-format", settings.format,
     "--embed-metadata", "--embed-thumbnail", "--convert-thumbnails", "jpg",
@@ -218,6 +224,8 @@ function applyLine(job: Job, t: string) {
     if (p[2]) job.playlistTitle = p[2];
   } else if (t.startsWith("FILE\t")) {
     job.files.push(t.slice(5)); job.progress = 1; job.state = { kind: "running", phase: "保存中" };
+  } else if (t.startsWith("ID\t")) {
+    job.videoIDs.push(t.slice(3));
   } else if ((m = t.match(/^\[download\]\s+([\d.]+)%/))) {
     job.progress = Math.min(1, parseFloat(m[1]) / 100); job.state = { kind: "running", phase: "取得中" };
   } else if (t.startsWith("[download]") && t.includes("already been downloaded")) {
@@ -254,6 +262,7 @@ async function pump() {
 }
 
 function finishJob(job: Job, code: number | null, error: string | null) {
+  favorites.markSaved(job.videoIDs);   // 途中で中止・失敗しても、できた曲ぶんは保存済みにする
   if (error === "中止" || job.state.kind === "cancelled") {
     job.state = { kind: "cancelled" };
   } else if (job.files.length === 0) {
@@ -277,7 +286,7 @@ async function cancel(job: Job) {
 }
 function retry(job: Job) {
   if (job.isActive) return;
-  job.state = { kind: "waiting" }; job.progress = 0; job.files = []; job.log = []; job.errorCount = 0; job.lastError = undefined;
+  job.state = { kind: "waiting" }; job.progress = 0; job.files = []; job.videoIDs = []; job.log = []; job.errorCount = 0; job.lastError = undefined;
   renderJobs(); pump();
 }
 function remove(job: Job) {
@@ -293,7 +302,7 @@ async function prefetch(job: Job) {
   const args = [
     "--no-update", "--no-warnings", "--no-colors", "--encoding", "utf-8", "--flat-playlist", "--skip-download", "-I", "1",
     settings.wholePlaylist ? "--yes-playlist" : "--no-playlist",
-    "--print", "%(playlist_title|)s\t%(title)s\t%(playlist_channel,playlist_uploader,channel,uploader|)s\t%(thumbnail|)s\t%(id|)s",
+    "--print", "%(playlist_title|)s\t%(title)s\t%(playlist_channel,playlist_uploader,channel,uploader|)s\t%(thumbnail|)s\t%(id|)s\t%(playlist_channel_id,channel_id|)s",
   ];
   if (tools.deno) args.push("--js-runtimes", `deno:${tools.deno}`);
   args.push("--", job.url);
@@ -308,6 +317,7 @@ async function prefetch(job: Job) {
     if (job.playlistTitle == null && f[0]) job.playlistTitle = f[0];
     if (job.title == null) job.title = f[1];
     if (job.uploader == null && f[2] && f[2] !== "NA") job.uploader = f[2];
+    if (!job.channelID && f[5]) job.channelID = f[5];
     if (!job.thumb) job.thumb = f[3] || (f[4] ? `https://i.ytimg.com/vi/${f[4]}/hqdefault.jpg` : undefined);
     renderJobs();
   } catch { /* 先読みは失敗しても困らない */ }
@@ -328,7 +338,7 @@ function updateAddButton() {
 }
 
 // ---------------------------------------------------------------- YouTube を検索（yt-dlp の ytsearch。Mac 版 Search.swift と同じ）
-interface SearchResult { id: string; title: string; channel: string | null; duration: number | null; viewCount: number | null }
+interface SearchResult { id: string; title: string; channel: string | null; duration: number | null; viewCount: number | null; channelID: string | null }
 let sResults: SearchResult[] = [];
 let sQuery = "";
 let sCount = 20;
@@ -362,7 +372,7 @@ async function runSearch(q: string, more: boolean) {
   sRender(null);
   const args = [
     "--no-update", "--no-warnings", "--no-colors", "--encoding", "utf-8", "--flat-playlist", "--skip-download",
-    "--print", "%(id)s\t%(title)s\t%(channel,uploader|)s\t%(duration|)s\t%(view_count|)s",
+    "--print", "%(id)s\t%(title)s\t%(channel,uploader|)s\t%(duration|)s\t%(view_count|)s\t%(channel_id|)s",
   ];
   if (tools.deno) args.push("--js-runtimes", `deno:${tools.deno}`);
   args.push("--", `ytsearch${sCount}:${q}`);
@@ -376,7 +386,7 @@ async function runSearch(q: string, more: boolean) {
       if (f.length < 5 || !f[0]) continue;
       found.push({
         id: f[0], title: f[1] || f[0], channel: f[2] && f[2] !== "NA" ? f[2] : null,
-        duration: f[3] ? Number(f[3]) : null, viewCount: f[4] ? Number(f[4]) : null,
+        duration: f[3] ? Number(f[3]) : null, viewCount: f[4] ? Number(f[4]) : null, channelID: f[5] || null,
       });
     }
     if (found.length) sResults = found;
@@ -399,6 +409,7 @@ function sRender(error: string | null) {
     return `<div class="sr" data-id="${esc(r.id)}">
       <img class="thumb wide" src="https://i.ytimg.com/vi/${esc(r.id)}/mqdefault.jpg" alt="" loading="lazy" />
       <div class="body"><div class="title">${esc(r.title)}</div><div class="sub">${esc(sub)}</div></div>
+      ${starButton(r.channelID)}
       ${queued ? `<span class="added">✓ 追加済み</span>` : `<button data-act="add" ${toolsReady() ? "" : "disabled"}>＋ 追加</button>`}
     </div>`;
   });
@@ -417,9 +428,10 @@ function bindSearch() {
     const row = btn.closest(".sr") as HTMLElement | null;
     const r = sResults.find((x) => x.id === row?.dataset.id);
     if (!r) return;
+    if (btn.dataset.act === "star") { favAdd(r.channelID!); return; }
     enqueue(srURL(r));
     const job = jobs.find((j) => j.url === srURL(r));
-    if (job) { if (job.title == null) job.title = r.title; if (job.uploader == null && r.channel) job.uploader = r.channel; renderJobs(); }
+    if (job) { if (job.title == null) job.title = r.title; if (job.uploader == null && r.channel) job.uploader = r.channel; job.channelID ??= r.channelID ?? undefined; renderJobs(); }
     sRender(null);
   });
 }
@@ -431,6 +443,7 @@ function renderJobs() {
   requestAnimationFrame(() => { renderQueued = false; renderJobsNow(); });
 }
 function renderJobsNow() {
+  renderFavorites();
   if (jobs.length === 0) {
     jobsEl.innerHTML = `<div class="empty"><div class="big">♫</div><div>ここに保存した曲が並びます</div><div class="note">URL はこの窓にドラッグ＆ドロップしても追加できます</div></div>`;
     $("btnClear").hidden = true;
@@ -462,6 +475,7 @@ function renderJobsNow() {
     if (j.state.kind === "failed" || j.state.kind === "cancelled" || (j.state.kind === "done" && j.errorCount > 0)) {
       b.push(`<button class="icon" data-act="retry" title="やり直す">↻</button>`);
     }
+    b.push(starButton(j.channelID));
     b.push(`<button class="icon" data-act="log" title="yt-dlp の出力を見る" ${j.log.length ? "" : "disabled"}>≡</button>`);
     b.push(j.isActive
       ? `<button class="icon" data-act="cancel" title="中止">✕</button>`
@@ -480,6 +494,7 @@ jobsEl.addEventListener("click", async (ev) => {
     case "reveal": if (job.files[0]) await invoke("reveal", { path: job.files[0] }); else await openPath(settings.folder); break;
     case "play": if (job.files[0]) await openPath(job.files[0]); break;
     case "retry": retry(job); break;
+    case "star": favAdd(job.channelID!); break;
     case "log": await message(job.log.slice(-60).join("\n"), { title: job.displayTitle }); break;
     case "cancel": await cancel(job); break;
     case "remove": remove(job); break;
@@ -506,7 +521,7 @@ function renderFolder() { const el = $("folderLabel"); el.textContent = abbrevia
 
 async function chooseFolder() {
   const picked = await openDialog({ directory: true, defaultPath: settings.folder, title: "保存先" });
-  if (typeof picked === "string") { settings.folder = picked; saveSettings(); renderFolder(); }
+  if (typeof picked === "string") { settings.folder = picked; saveSettings(); renderFolder(); favScanFolders(); }
 }
 
 // ---------------------------------------------------------------- 設定の画面
@@ -529,6 +544,7 @@ function openSettings() {
   $<HTMLInputElement>("optWholePlaylist").checked = settings.wholePlaylist;
   $<HTMLInputElement>("optIdInFilename").checked = settings.idInFilename;
   $<HTMLInputElement>("optAlbum").value = settings.albumName;
+  $<HTMLInputElement>("optCheckFavorites").checked = settings.checkFavorites;
   $<HTMLInputElement>("optYtdlp").value = settings.ytdlpPath;
   $<HTMLInputElement>("optFfmpeg").value = settings.ffmpegPath;
   $("updateOut").hidden = true;
@@ -543,6 +559,7 @@ function bindSettings() {
   });
   bind("optKeepThumb", "keepThumbnail"); bind("optChannelFolders", "channelFolders");
   bind("optWholePlaylist", "wholePlaylist"); bind("optIdInFilename", "idInFilename");
+  bind("optCheckFavorites", "checkFavorites");
   $<HTMLInputElement>("optAlbum").addEventListener("change", (e) => { settings.albumName = (e.target as HTMLInputElement).value; saveSettings(); });
   $("btnAlbumDefault").addEventListener("click", () => { settings.albumName = DEFAULTS.albumName; $<HTMLInputElement>("optAlbum").value = settings.albumName; saveSettings(); });
   $<HTMLInputElement>("optYtdlp").addEventListener("change", (e) => { settings.ytdlpPath = (e.target as HTMLInputElement).value; saveSettings(); refreshTools(); });
@@ -728,16 +745,20 @@ function ytdlpFolderName(artist: string): string {
   while (s.endsWith(".")) s = s.slice(0, -1);
   return s || "その他";
 }
-async function readArtist(path: string): Promise<string | null> {
+/// 曲のタグを ffprobe で読む（keys は「artist」「comment,purl」など）
+async function readTags(path: string, keys: string): Promise<Record<string, string>> {
   const ffprobe = dirname(tools.ffmpeg!) + SEP + basename(tools.ffmpeg!).replace(/^ffmpeg/, "ffprobe");
   try {
     const r = await invoke<{ code: number | null; output: string }>("run_capture", {
-      exe: ffprobe, args: ["-v", "quiet", "-print_format", "json", "-show_entries", "format_tags=artist", path], timeoutSec: 30,
+      exe: ffprobe, args: ["-v", "quiet", "-print_format", "json", "-show_entries", `format_tags=${keys}`, path], timeoutSec: 30,
     });
     const tags = JSON.parse(r.output).format?.tags ?? {};
-    for (const k of Object.keys(tags)) if (k.toLowerCase() === "artist" && String(tags[k]).trim()) return String(tags[k]);
-  } catch { /* 読めなければ無し */ }
-  return null;
+    return Object.fromEntries(Object.entries(tags).map(([k, v]) => [k.toLowerCase(), String(v)]));
+  } catch { return {}; /* 読めなければ無し */ }
+}
+async function readArtist(path: string): Promise<string | null> {
+  const a = (await readTags(path, "artist")).artist;
+  return a?.trim() ? a : null;
 }
 async function sortIntoChannels() {
   if (!tools.ffmpeg) { await message("ffmpeg（ffprobe）が必要です。", { kind: "warning" }); return; }
@@ -762,6 +783,194 @@ async function sortIntoChannels() {
   if (exists) lines.push(`同じ名前のファイルが先にあるので残した: ${exists} 曲`);
   if (failed) lines.push(`移せなかった: ${failed} 曲`);
   await message(lines.join("\n"), { title: "振り分け" });
+}
+
+// ---------------------------------------------------------------- お気に入りチャンネル（判定と取得は favorites.ts。Mac 版 FavoritesView と同じ）
+const favorites = new Favorites({
+  async ytdlp(args) {
+    if (!tools.ytdlp) throw new Error("yt-dlp がありません（設定で用意してください）");
+    const a = ["--no-update", "--no-warnings", "--no-colors", "--encoding", "utf-8", "--flat-playlist", "--skip-download"];
+    if (tools.deno) a.push("--js-runtimes", `deno:${tools.deno}`);
+    return invoke<{ code: number | null; output: string }>("run_capture", { exe: tools.ytdlp, args: [...a, ...args], timeoutSec: 60 });
+  },
+  folderVideoIDs,
+  folderName: (c) => ytdlpFolderName(c).normalize("NFC"),
+  humanize,
+  load: () => invoke<string | null>("load_favorites"),
+  save: (json) => invoke("save_favorites", { json }),
+  changed: () => { renderJobs(); if (!$("searchPanel").hidden) sRender(null); },   // ☆ の色も変わる
+});
+let fvFolders: string[] = [];    // 保存先にあるチャンネル名のフォルダ
+let fvSelected: string | null = null;   // 選んでいるチャンネル。null なら「すべての新着」
+
+/// フォルダの中の曲の動画 ID。ファイル名の末尾の [動画ID]、無ければ曲に埋め込んだ URL（コメント）から
+async function folderVideoIDs(folder: string): Promise<string[]> {
+  const files = (await invoke<LibFile[]>("scan_library", { folder: settings.folder })).filter((f) => f.channel.normalize("NFC") === folder);
+  files.sort((a, b) => a.name.localeCompare(b.name, "ja"));
+  const ids: (string | null)[] = files.map((f) => splitID(f.name)[1].slice(2, -1) || null);
+  const rest = files.map((_, i) => i).filter((i) => !ids[i]);
+  // ffprobe は 1 曲ずつしか読めないので、4 つずつ並べて動かす
+  if (tools.ffmpeg) await Promise.all([0, 1, 2, 3].map(async () => {
+    for (let i = rest.shift(); i !== undefined; i = rest.shift()) ids[i] = await embeddedID(files[i].path);
+  }));
+  return ids.filter((x) => x != null);
+}
+async function embeddedID(path: string): Promise<string | null> {
+  // 説明文にはほかの動画の URL も書かれているので、値の全体が URL のものだけを見る
+  for (const v of Object.values(await readTags(path, "comment,purl"))) {
+    const m = v.trim().match(/^https?:\/\/(?:www\.youtube\.com\/watch\?v=|youtu\.be\/)([A-Za-z0-9_-]{11})\S*$/);
+    if (m) return m[1];
+  }
+  return null;
+}
+async function favScanFolders() {
+  const files = await invoke<LibFile[]>("scan_library", { folder: settings.folder });
+  // 「その他」はチャンネル名が取れなかった曲の置き場
+  fvFolders = [...new Set(files.map((f) => f.channel.normalize("NFC")))].filter((c) => c && c !== "その他").sort((a, b) => a.localeCompare(b, "ja"));
+  renderFavorites();
+}
+
+const activeJob = (v: ChannelVideo) => jobs.find((j) => j.isActive && j.url === videoURL(v.id));
+/// 新着のうち、まだ保存の一覧に入れていないもの（共同投稿で 2 つのチャンネルに出る動画は 1 回だけ）
+function favNew(id: string | null = null): { channel: FavoriteChannel; video: ChannelVideo }[] {
+  const active = new Set(jobs.filter((j) => j.isActive).map((j) => j.url));
+  const seen = new Set<string>();
+  return favorites.channels.filter((c) => !id || c.id === id)
+    .flatMap((channel) => favorites.newVideos(channel).map((video) => ({ channel, video })))
+    .filter(({ video }) => !active.has(videoURL(video.id)) && !seen.has(video.id) && !!seen.add(video.id));
+}
+function favSave(v: ChannelVideo, c: FavoriteChannel) {
+  if (activeJob(v)) return;
+  // 前に失敗・中止した行が残っていれば、二重に並べずその行をやり直す
+  const old = jobs.find((j) => j.url === videoURL(v.id) && j.state.kind !== "done");
+  if (old) { retry(old); return; }
+  enqueue(videoURL(v.id));
+  const job = jobs.find((j) => j.url === videoURL(v.id))!;
+  job.title ??= v.title; job.uploader ??= c.name; job.channelID ??= c.id;
+}
+async function favAdd(input: string) {
+  if (!tools.ytdlp) return null;
+  return favorites.add(input);
+}
+function starButton(id: string | null | undefined): string {
+  if (!id) return "";
+  const on = favorites.has(id);
+  return `<button class="icon star ${on ? "on" : ""}" data-act="star" ${on || favorites.adding != null || !tools.ytdlp ? "disabled" : ""} title="${on ? "お気に入りに登録済みのチャンネル" : "このチャンネルをお気に入りに登録"}">${on ? "★" : "☆"}</button>`;
+}
+
+/// 変わったときだけ書き換える（保存の進み具合のたびに画像がちらつかないように）
+const lastHTML = new Map<string, string>();
+function setHTML(id: string, html: string) {
+  if (lastHTML.get(id) === html) return;
+  lastHTML.set(id, html);
+  $(id).innerHTML = html;
+}
+function renderFavorites() {
+  const total = favNew().length;
+  $("btnFav").textContent = total ? `★ お気に入り（新着 ${total}）` : "☆ お気に入り";
+  if ($("favPanel").hidden) return;
+  const sel = favorites.channels.find((c) => c.id === fvSelected) ?? null;
+  const cnt = (n: number) => (n ? `<span class="cnt">${n}</span>` : "");
+  const folders = favorites.unregistered(fvFolders);
+  const busy = favorites.adding != null || !tools.ytdlp ? "disabled" : "";
+
+  // 上: 登録
+  $<HTMLButtonElement>("fvAdd").disabled = !!busy;
+  const note = $("fvNote");
+  note.style.color = favorites.adding == null && favorites.addError ? "var(--red)" : "";
+  note.textContent = favorites.adding != null ? `⏳ ${favorites.adding} を調べて登録しています…`
+    : favorites.addError ?? "保存先に曲があるチャンネルは、保存済みの最新の曲より後に出た動画が「新着」になります。曲がなければ、登録したあとに出た動画が新着です。";
+
+  // 左: チャンネル
+  setHTML("fvSide",
+    `<button class="chan ${sel ? "" : "on"}" data-ch=""><span class="nm">✦ すべての新着</span>${cnt(total)}</button>`
+    + (favorites.channels.length ? `<h4>お気に入り</h4>` : "")
+    + favorites.channels.map((c) => `<button class="chan ${c === sel ? "on" : ""}" data-ch="${esc(c.id)}"><span class="nm" title="${esc(c.name)}">${esc(c.name)}</span>${favorites.errors.has(c.id) ? "⚠" : ""}${cnt(favNew(c.id).length)}</button>`).join("")
+    + (folders.length ? `<h4>保存先のチャンネル（未登録）</h4>`
+      + folders.map((f) => `<div class="fold"><span class="nm" title="${esc(f)}">${esc(f)}</span><button class="icon star" data-folder="${esc(f)}" ${busy} title="お気に入りに登録">☆</button></div>`).join("")
+      + `<div class="fold"><button data-allfolders="1" ${busy}>すべて登録</button></div>` : ""));
+
+  // 右: 動画
+  $("fvHead").hidden = !sel;
+  if (sel) {
+    const err = favorites.errors.get(sel.id);
+    const other = sel.folder && sel.folder !== ytdlpFolderName(sel.name).normalize("NFC") ? `　（保存先のフォルダ: ${sel.folder}）` : "";
+    const sub = err ? `確認できませんでした: ${err}` : `最後の確認: ${sel.lastChecked ? new Date(sel.lastChecked).toLocaleString("ja-JP", { dateStyle: "short", timeStyle: "short" }) : "—"}${other}`;
+    setHTML("fvHead", `<div class="body"><div class="title">${esc(sel.name)}</div><div class="sub ${err ? "warn" : ""}">${esc(sub)}</div></div>
+      <button data-act="open">YouTube で開く</button><button data-act="drop" title="お気に入りから外す（保存した曲は残ります）">外す…</button>`);
+  }
+  const rows = sel ? sel.latest.map((video) => ({ channel: sel, video }))
+    : favorites.channels.flatMap((channel) => favorites.newVideos(channel).map((video) => ({ channel, video })));
+  setHTML("fvList", rows.length ? rows.map(({ channel, video: v }) => {
+    const isNew = channel.pending.includes(v.id);
+    const d = v.date?.length === 8 ? `${v.date.slice(0, 4)}/${v.date.slice(4, 6)}/${v.date.slice(6)} ごろ` : "";
+    const sub = [sel ? "" : channel.name, d, v.duration != null ? fmtDuration(v.duration) : "", v.viewCount != null ? fmtViews(v.viewCount) : ""].filter(Boolean).join(" ・ ");
+    const job = activeJob(v);
+    const blocked = blockedReason(v);
+    const right = job ? `<span class="added">${esc(job.statusText)}</span>`
+      : favorites.saved.has(v.id) ? `<span class="added">✓ 保存済み</span>`
+      : blocked ? `<span class="added">${blocked}</span>`
+      : (isNew ? `<button class="icon" style="font-size:12px" data-act="skip" title="保存しないで新着から外す">見送る</button>` : "") + `<button data-act="save" ${toolsReady() ? "" : "disabled"}>⤓ 保存</button>`;
+    return `<div class="sr" data-id="${esc(v.id)}" data-ch="${esc(channel.id)}">
+      <img class="thumb wide" src="https://i.ytimg.com/vi/${esc(v.id)}/mqdefault.jpg" alt="" loading="lazy" />
+      <div class="body"><div class="title">${isNew ? `<span class="badge">新着</span>` : ""}${esc(v.title)}</div><div class="sub">${esc(sub)}</div></div>${right}</div>`;
+  }).join("") : favorites.channels.length === 0
+    ? `<div class="empty"><div class="big">☆</div><div>よく聴くチャンネルを登録すると、新着だけをまとめて保存できます</div><div class="note">検索結果や保存した曲の ☆ を押しても登録できます</div></div>`
+    : `<div class="empty"><div class="big">✓</div><div>${sel ? "動画がありません" : "新着はありません"}</div></div>`);
+
+  // 下
+  const n = favNew(sel?.id ?? null).length;
+  $<HTMLButtonElement>("fvCheck").disabled = favorites.checking != null || favorites.channels.length === 0 || !tools.ytdlp;
+  $("fvStatus").textContent = favorites.checking != null ? `${favorites.checking} を確認しています…` : "";
+  $("fvSkipAll").hidden = n === 0;
+  $<HTMLButtonElement>("fvSaveAll").disabled = n === 0 || !toolsReady();
+  $("fvSaveAll").textContent = n ? `⤓ 新着 ${n} 本を保存` : "新着を保存";
+}
+function openFavorites() {
+  $("favPanel").hidden = false;
+  renderFavorites();
+  favScanFolders();
+}
+function bindFavorites() {
+  const input = $<HTMLInputElement>("fvInput");
+  const register = async () => {
+    if (!input.value.trim()) return;
+    const id = await favAdd(input.value);
+    if (id) { input.value = ""; fvSelected = id; $("fvList").scrollTop = 0; renderFavorites(); }
+  };
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) register(); });
+  $("fvAdd").addEventListener("click", register);
+  $("btnFav").addEventListener("click", openFavorites);
+  $("fvClose").addEventListener("click", () => { $("favPanel").hidden = true; });
+  $("fvCheck").addEventListener("click", () => favorites.check());
+  $("fvSkipAll").addEventListener("click", () => favorites.skip(favNew(fvSelected).map((n) => n.video.id)));
+  // 古いものから順に入れる（一覧では新しいものが上になる）
+  $("fvSaveAll").addEventListener("click", () => favNew(fvSelected).reverse().forEach((n) => favSave(n.video, n.channel)));
+  $("fvSide").addEventListener("click", (ev) => {
+    const b = (ev.target as HTMLElement).closest<HTMLButtonElement>("button");
+    if (!b) return;
+    if (b.dataset.folder) favorites.addFolders([b.dataset.folder]);
+    else if (b.dataset.allfolders) favorites.addFolders(favorites.unregistered(fvFolders));
+    else { fvSelected = b.dataset.ch || null; $("fvList").scrollTop = 0; renderFavorites(); }
+  });
+  $("fvHead").addEventListener("click", async (ev) => {
+    const act = (ev.target as HTMLElement).closest<HTMLButtonElement>("button")?.dataset.act;
+    const c = favorites.channels.find((x) => x.id === fvSelected);
+    if (!act || !c) return;
+    if (act === "open") { await openUrl(channelURL(c.id)); return; }
+    if (await ask(`「${c.name}」をお気に入りから外しますか？\n保存した曲はそのまま残ります。`, { title: "お気に入り", okLabel: "外す", cancelLabel: "キャンセル" })) {
+      fvSelected = null;
+      favorites.remove(c.id);
+    }
+  });
+  $("fvList").addEventListener("click", (ev) => {
+    const b = (ev.target as HTMLElement).closest<HTMLButtonElement>("button[data-act]");
+    const row = b?.closest<HTMLElement>(".sr");
+    const c = favorites.channels.find((x) => x.id === row?.dataset.ch);
+    const v = c?.latest.find((x) => x.id === row?.dataset.id);
+    if (!b || !c || !v) return;
+    if (b.dataset.act === "skip") favorites.skip([v.id]); else favSave(v, c);
+  });
 }
 
 // ---------------------------------------------------------------- 起動
@@ -790,8 +999,9 @@ async function main() {
     const mod = e.ctrlKey || e.metaKey;   // Windows は Ctrl、Mac で動かすときは ⌘
     if (mod && e.shiftKey && e.key.toLowerCase() === "v") { e.preventDefault(); addFromClipboard(); }
     if (mod && e.shiftKey && e.key.toLowerCase() === "o") { e.preventDefault(); openPath(settings.folder); }
+    if (mod && e.shiftKey && e.key.toLowerCase() === "f") { e.preventDefault(); openFavorites(); }
     if (mod && !e.shiftKey && e.key.toLowerCase() === "r") { e.preventDefault(); openRename(); }
-    if (e.key === "Escape") { $("settingsPanel").hidden = true; $("renamePanel").hidden = true; $("searchPanel").hidden = true; }
+    if (e.key === "Escape") { $("settingsPanel").hidden = true; $("renamePanel").hidden = true; $("searchPanel").hidden = true; $("favPanel").hidden = true; }
   });
   // URL のドラッグ＆ドロップ
   document.addEventListener("dragover", (e) => e.preventDefault());
@@ -799,6 +1009,8 @@ async function main() {
   bindSettings();
   bindRename();
   bindSearch();
+  bindFavorites();
+  await favorites.load();
 
   await listen<{ job_id: string; line: string }>("dl-line", (ev) => {
     const job = jobs.find((j) => j.id === ev.payload.job_id);
@@ -816,5 +1028,7 @@ async function main() {
   urlInput.focus();
   const q = await invoke<string | null>("search_override");   // 動作確認用
   if (q) openSearch(q);
+  if (await invoke<string | null>("favorites_override")) openFavorites();   // 動作確認用
+  if (settings.checkFavorites && tools.ytdlp) favorites.check();
 }
 main();

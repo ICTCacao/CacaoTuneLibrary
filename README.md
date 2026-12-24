@@ -12,9 +12,9 @@ YouTube の URL を貼り付けると、音声だけを **m4a（または mp3）
 | カバー画像 | YouTube のサムネイル（16:9）を、幅はそのまま上下をぼかしで埋めて正方形にして埋め込む。保存したファイルの **Finder アイコン** にも使う |
 | まとめて | 複数 URL・再生リスト（設定で全曲）・ドラッグ＆ドロップ・クリップボード（⇧⌘V） |
 | 検索 | URL でなく曲名・アーティスト名を入れて Return すると YouTube を検索し、結果（題名・チャンネル・長さ・再生数・サムネイル）から選んで追加 |
-| お気に入り | チャンネルを登録しておくと、新着だけをまとめて保存できる（Mac 版のみ） |
+| お気に入り | チャンネルを登録しておくと、新着だけをまとめて保存できる |
 
-**Windows 版**（Windows 10 / 11）もある（`CacaoTuneLibraryWin/`）。「曲の情報を整える」とお気に入りのほかは、できることは同じで、yt-dlp・ffmpeg・deno は
+**Windows 版**（Windows 10 / 11）もある（`CacaoTuneLibraryWin/`）。「曲の情報を整える」のほかは、できることは同じで、yt-dlp・ffmpeg・deno は
 アプリが初回に GitHub から取ってくる（Homebrew は要らない）。保存した曲のカバー画像は、エクスプローラがそのままサムネイルに使う。
 
 ## 入手
@@ -47,12 +47,12 @@ URL を追加した直後に yt-dlp で題名・チャンネル名・サムネ�
 行に「N 曲は保存できず」と出す。途中で失敗して jpg が保存先に残ったときは、ファイルメニューの
 「保存先に残ったカバー画像（jpg）を片づける」で Finder アイコンに設定して消せる。
 
-**お気に入りチャンネル**（⇧⌘F、または窓の上の ☆。Mac 版のみ）に登録すると、新着だけを保存できる。
+**お気に入りチャンネル**（⇧⌘F、Windows は Ctrl+Shift+F、または窓の上の ☆）に登録すると、新着だけを保存できる。
 保存先にあるチャンネル名のフォルダが自動で並ぶので、☆（または「すべて登録」）を押すだけでよい。チャンネルは中の曲の動画 ID から調べる。
 まだ曲のないチャンネルは、URL・@ハンドル・動画の URL を入れるか、検索結果や曲の行の ☆ で登録する。
 新着になるのは、保存済みの最新の曲より後に出た動画（曲がなければ、登録したあとに出た動画）。「新着 N 本を保存」でまとめて、または 1 本ずつ保存し、
 要らないものは「見送る」。保存に失敗したものは新着のまま残る。ショートは対象にしない。
-新着の確認は起動したときにも行う（保存はしない。設定で止められる）。登録は `~/Library/Application Support/CacaoTuneLibrary/favorites.json` に置く。
+新着の確認は起動したときにも行う（保存はしない。設定で止められる）。登録は `~/Library/Application Support/CacaoTuneLibrary/favorites.json`（Windows は `%LOCALAPPDATA%\com.ictcacao.cacaotunelibrarywin\favorites.json`）に置く。
 
 **ファイル名を整える**（⌘R、または窓の下のボタン）で、保存した曲をチャンネルごとに並べて名前を付け直せる。
 検索・置換（正規表現も可、チャンネルを絞ることも可）で新しい名前をまとめて作り、行ごとに手で直し、
@@ -113,6 +113,7 @@ CacaoTuneLibrary/
 ```
 CacaoTuneLibraryWin/
 ├── src/main.ts          # 画面と、yt-dlp の出力の読み取り（Mac 版の AppModel / Downloader / RenameModel と同じ考え方）
+├── src/favorites.ts     # お気に入りチャンネルと新着の判定（Mac 版の Favorites と同じ考え方）
 ├── src/styles.css
 ├── src-tauri/src/lib.rs # yt-dlp / ffmpeg / curl / tar の起動、保存先の読み取り、ファイルの移動
 ├── src-tauri/tauri.conf.json

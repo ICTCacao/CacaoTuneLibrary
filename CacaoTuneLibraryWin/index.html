@@ -21,6 +21,7 @@
             <button data-format="m4a" class="on" title="元の音声をそのまま（劣化なし・おすすめ）">M4A</button>
             <button data-format="mp3" title="変換して保存（対応機器が多い）">MP3</button>
           </span>
+          <button id="btnFav" title="登録したチャンネルの新着だけを保存する（Ctrl+Shift+F）">☆ お気に入り</button>
           <span class="spacer"></span>
           <span class="label">保存先:</span>
           <span id="folderLabel" class="path"></span>
@@ -56,6 +57,8 @@
         <label><input type="checkbox" id="optWholePlaylist" /> 動画の URL に再生リストが付いているとき（&amp;list=…）も全曲を保存する</label>
         <p class="note">再生リストそのものの URL（youtube.com/playlist?list=…）は、この設定に関係なく全曲を保存します。</p>
         <label><input type="checkbox" id="optIdInFilename" /> ファイル名の末尾に動画 ID を付ける（同じ題名の曲がぶつからない）</label>
+        <h3>お気に入りチャンネル</h3>
+        <label><input type="checkbox" id="optCheckFavorites" /> 起動したときに新着を確認する（保存はしない）</label>
         <h3>道具</h3>
         <div class="row"><span class="label w">yt-dlp</span><input id="optYtdlp" type="text" placeholder="自動検出" /></div>
         <div class="row"><span class="label w">ffmpeg</span><input id="optFfmpeg" type="text" placeholder="自動検出" /></div>
@@ -68,6 +71,33 @@
         <pre id="updateOut" class="out" hidden></pre>
         <p class="note">YouTube 側の変更で保存できなくなったら、まず yt-dlp を更新してください。</p>
         <div class="row end"><button id="btnSettingsClose" class="primary">閉じる</button></div>
+      </div>
+    </div>
+
+    <!-- お気に入りチャンネル -->
+    <div id="favPanel" class="overlay" hidden>
+      <div class="panel wide">
+        <h2>お気に入りチャンネル</h2>
+        <div class="row">
+          <input id="fvInput" type="text" placeholder="チャンネルの URL・@ハンドル、またはそのチャンネルの動画の URL" autocomplete="off" spellcheck="false" />
+          <button id="fvAdd" class="primary">☆ 登録</button>
+        </div>
+        <p id="fvNote" class="note"></p>
+        <div class="fv">
+          <div id="fvSide" class="list side"></div>
+          <div class="fvmain">
+            <div id="fvHead" class="fvhead" hidden></div>
+            <div id="fvList" class="list"></div>
+          </div>
+        </div>
+        <div class="row">
+          <button id="fvCheck">↻ 新着を確認</button>
+          <span id="fvStatus" class="note"></span>
+          <span class="spacer"></span>
+          <button id="fvSkipAll" title="保存しないで新着から外す">すべて見送る</button>
+          <button id="fvSaveAll" class="primary">新着を保存</button>
+          <button id="fvClose">閉じる</button>
+        </div>
       </div>
     </div>
 
