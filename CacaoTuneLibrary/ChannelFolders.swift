@@ -23,7 +23,7 @@ enum ChannelFolders {
         for f in audioFiles(in: dir) {
             let suffix = RenameItem.splitID(f.deletingPathExtension().lastPathComponent).1
             if !suffix.isEmpty {
-                ids.append(String(suffix.dropFirst(2).dropLast()))
+                ids.append(suffix.trimmingCharacters(in: CharacterSet(charactersIn: " []")))
             } else if let id = await embeddedID(of: f) {
                 ids.append(id)
             }

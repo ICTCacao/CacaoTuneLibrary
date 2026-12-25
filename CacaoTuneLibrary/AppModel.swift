@@ -12,6 +12,16 @@ final class AppModel {
     var ytdlpVersion: String?
 
     let favorites = FavoritesModel()
+    let rules = RuleStore()
+    @ObservationIgnored private var renameCache: RenameModel?
+
+    /// 「ファイル名を整える」の一覧。保存先が変わるまで同じものを使う（窓を開くたびに読み直さない）
+    var renameModel: RenameModel {
+        if let m = renameCache, m.folder.path == folder.path { return m }
+        let m = RenameModel(folder: folder, store: rules)
+        renameCache = m
+        return m
+    }
 
     private var downloader: Downloader?
     private var current: DownloadJob?
@@ -312,6 +322,7 @@ final class AppModel {
                 self.finish(job)
                 job.state = .done
             }
+            if !job.files.isEmpty { self.renameModel.open() }   // 保存した曲を索引に足す
             self.current = nil
             self.downloader = nil
             self.pump()

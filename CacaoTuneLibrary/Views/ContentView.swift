@@ -129,6 +129,10 @@ struct ContentView: View {
             if FavoritesModel.testFile != nil { openWindow(id: "favorites") }
             // 動作確認用: 起動と同時に「曲の情報を整える」窓を開く
             if ProcessInfo.processInfo.environment["CACAOTUNELIBRARY_TAGS"] != nil { openWindow(id: "tags") }
+            // 動作確認用: 「ファイル名を整える」窓を開く
+            if ProcessInfo.processInfo.environment["CACAOTUNELIBRARY_RENAME"] != nil { openWindow(id: "rename") }
+            // 曲の一覧を先に読んでおく（窓を開いたときにすぐ出せるように）
+            model.renameModel.open()
         }
         .sheet(isPresented: $model.showSearch) {
             SearchView().environment(model)

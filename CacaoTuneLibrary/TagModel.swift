@@ -68,6 +68,8 @@ final class TagModel {
     var scope = ""                     // 対象のチャンネル（空ならすべて）
     var selection: TagItem.ID?
     var loading = 0                    // 読み込みの残り
+    var scanning = false               // フォルダの中身を調べている間
+    @ObservationIgnored var onScanned: (() -> Void)?
     var writing: (done: Int, total: Int)?
     var lastResult: String?
     var regexError: String?
@@ -102,59 +104,79 @@ final class TagModel {
     var targets: [TagItem] { items.filter { scope.isEmpty || $0.channel == scope } }
     var selected: TagItem? { items.first { $0.id == selection } }
     var changedCount: Int { items.filter(\.isChanged).count }
-    var isBusy: Bool { loading > 0 || writing != nil }
+    var isBusy: Bool { scanning || loading > 0 || writing != nil }
 
     // MARK: 読み込み
 
+    /// 前に読んだ曲（更新日時が同じもの）は索引のタグと画像をそのまま使い、新しい曲・変わった曲だけ ffmpeg で読む
     func scan() {
-        let fm = FileManager.default
-        let audio = ["m4a", "mp3"]
-        var found: [TagItem] = []
-        if let top = try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) {
-            for entry in top {
-                let isDir = (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
-                if isDir {
-                    for f in (try? fm.contentsOfDirectory(at: entry, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
-                    where audio.contains(f.pathExtension.lowercased()) {
-                        found.append(TagItem(url: f, channel: entry.lastPathComponent))
-                    }
-                } else if audio.contains(entry.pathExtension.lowercased()) {
-                    found.append(TagItem(url: entry, channel: ""))
-                }
-            }
-        }
-        found.sort { a, b in
-            if a.channel != b.channel { return a.channel.localizedStandardCompare(b.channel) == .orderedAscending }
-            return a.fileBase.localizedStandardCompare(b.fileBase) == .orderedAscending
-        }
-        items = found
-        selection = nil
+        guard !scanning else { return }
+        scanning = true
         lastResult = nil
-        guard let ffmpeg else { return }
-        loading = found.count
-        // 一度に読みすぎないよう、4 本ずつ並べて読む
-        let queue = OperationQueue()
-        queue.maxConcurrentOperationCount = 4
-        queue.qualityOfService = .userInitiated
-        for item in found {
-            queue.addOperation {
-                let tags = Self.readTags(item.url, ffmpeg: ffmpeg)
-                let img = NSWorkspace.shared.icon(forFile: item.url.path)
-                img.size = NSSize(width: 64, height: 64)
-                DispatchQueue.main.async {
-                    switch tags {
-                    case .success(let t):
-                        item.original = t
-                        item.values = t
-                    case .failure(let e):
-                        item.error = e.localizedDescription
-                    }
-                    item.icon = img
+        let index = LibraryIndex.shared(for: folder)
+        DispatchQueue.global(qos: .userInitiated).async { [ffmpeg] in
+            let found = index.sync() ?? []
+            var made: [(TagItem, LibraryIndex.Found)] = found.map { f in
+                let item = TagItem(url: f.url, channel: f.channel)
+                let e = index.entry(f.key)
+                item.icon = e?.thumb.flatMap(NSImage.init(data:))
+                if let t = e?.tags {
+                    let v = Dictionary(uniqueKeysWithValues: t.compactMap { k, v in TagField(rawValue: k).map { ($0, v) } })
+                    item.original = v
+                    item.values = v
                     item.loaded = true
-                    self.loading -= 1
+                }
+                return (item, f)
+            }
+            made.sort { a, b in
+                if a.0.channel != b.0.channel { return a.0.channel.localizedStandardCompare(b.0.channel) == .orderedAscending }
+                return a.0.fileBase.localizedStandardCompare(b.0.fileBase) == .orderedAscending
+            }
+            let todo = ffmpeg == nil ? [] : made.filter { !$0.0.loaded }
+            DispatchQueue.main.async { [made] in
+                self.items = made.map(\.0)
+                self.selection = nil
+                self.loading = todo.count
+                self.scanning = false
+                self.onScanned?()
+                self.onScanned = nil
+            }
+            // 画像は索引に無いものだけ、裏で足す
+            let byKey = Dictionary(made.map { ($0.1.key, $0.0) }, uniquingKeysWith: { a, _ in a })
+            Task.detached(priority: .utility) {
+                await index.fillThumbs(found) { key, data in
+                    let img = data.flatMap(NSImage.init(data:))
+                    DispatchQueue.main.async { byKey[key]?.icon = img }
                 }
             }
+            guard let ffmpeg, !todo.isEmpty else { index.save(); return }
+            // 一度に読みすぎないよう、4 本ずつ並べて読む
+            let queue = OperationQueue()
+            queue.maxConcurrentOperationCount = 4
+            queue.qualityOfService = .userInitiated
+            for (item, f) in todo {
+                queue.addOperation {
+                    let tags = Self.readTags(item.url, ffmpeg: ffmpeg)
+                    if case .success(let t) = tags { index.setTags(Self.plain(t), for: f.key) }
+                    DispatchQueue.main.async {
+                        switch tags {
+                        case .success(let t):
+                            item.original = t
+                            item.values = t
+                        case .failure(let e):
+                            item.error = e.localizedDescription
+                        }
+                        item.loaded = true
+                        self.loading -= 1
+                    }
+                }
+            }
+            queue.addBarrierBlock { index.save() }
         }
+    }
+
+    private static func plain(_ t: [TagField: String]) -> [String: String] {
+        Dictionary(uniqueKeysWithValues: t.map { ($0.key.rawValue, $0.value) })
     }
 
     /// ffmpeg -f ffmetadata で、いまのタグを全部（キーは小文字）読む
@@ -276,6 +298,7 @@ final class TagModel {
         lastResult = nil
         // 値は main で写し取ってから裏で書く
         let work: [(TagItem, URL, [(TagField, String)])] = changed.map { i in (i, i.url, i.changedFields.map { ($0, i.value($0)) }) }
+        let index = LibraryIndex.shared(for: folder)
         DispatchQueue.global(qos: .userInitiated).async {
             var ok = 0, failed = 0
             for (item, url, fields) in work {
@@ -291,6 +314,7 @@ final class TagModel {
                             item.original[f] = n
                             item.values[f] = n
                         }
+                        index.tagsWritten(Self.plain(item.original), url: url, key: LibraryIndex.key(item.channel, url.lastPathComponent))
                     }
                     self.writing?.done += 1
                 }
@@ -299,6 +323,7 @@ final class TagModel {
             DispatchQueue.main.async {
                 self.writing = nil
                 self.lastResult = summary
+                DispatchQueue.global(qos: .utility).async { index.save() }
             }
         }
     }

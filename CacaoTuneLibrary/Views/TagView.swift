@@ -17,9 +17,9 @@ struct TagView: View {
         .onAppear {
             if model == nil {
                 let m = TagModel(folder: appModel.folder, ffmpeg: appModel.ffmpeg)
-                m.scan()
                 // 動作確認用: CACAOTUNELIBRARY_TAGS=select なら最初の曲を選んでおく
-                if ProcessInfo.processInfo.environment["CACAOTUNELIBRARY_TAGS"] == "select" { m.selection = m.items.first?.id }
+                if ProcessInfo.processInfo.environment["CACAOTUNELIBRARY_TAGS"] == "select" { m.onScanned = { [weak m] in m?.selection = m?.items.first?.id } }
+                m.scan()
                 model = m
             }
         }
@@ -36,6 +36,8 @@ private struct TagBody: View {
             Divider()
             if model.ffmpeg == nil {
                 message("ffmpeg が見つかりません", "メイン画面の設定で「道具を用意する」を押してください")
+            } else if model.scanning {
+                ProgressView("曲を調べています…").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if model.items.isEmpty {
                 message("保存先に m4a / mp3 がありません", (model.folder.path as NSString).abbreviatingWithTildeInPath)
             } else {
