@@ -8,6 +8,8 @@ import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import { readText } from "@tauri-apps/plugin-clipboard-manager";
 
 import { Favorites, blockedReason, channelURL, videoURL, type ChannelVideo, type FavoriteChannel } from "./favorites";
+import { compile, isLikely, newRule, phraseRule, type CleanRule, type CommonPhrase } from "./cleaner";
+import { RenameModel, isChanged, videoIDOf, type LibFile, type RnItem } from "./rename";
 
 // ---------------------------------------------------------------- 設定
 type CoverMode = "pad" | "crop" | "none";
@@ -270,6 +272,7 @@ function finishJob(job: Job, code: number | null, error: string | null) {
   } else {
     job.state = { kind: "done" };   // 一部が失敗していても、できた曲ぶんは完了
   }
+  if (job.files.length) rn.open(settings.folder);   // 保存した曲を一覧に足す
   current = null;
   renderJobs();
   pump();
@@ -521,7 +524,7 @@ function renderFolder() { const el = $("folderLabel"); el.textContent = abbrevia
 
 async function chooseFolder() {
   const picked = await openDialog({ directory: true, defaultPath: settings.folder, title: "保存先" });
-  if (typeof picked === "string") { settings.folder = picked; saveSettings(); renderFolder(); favScanFolders(); }
+  if (typeof picked === "string") { settings.folder = picked; saveSettings(); renderFolder(); favScanFolders(); rn.open(settings.folder); }
 }
 
 // ---------------------------------------------------------------- 設定の画面
@@ -578,165 +581,279 @@ function bindSettings() {
   $("btnSettingsClose").addEventListener("click", () => { $("settingsPanel").hidden = true; });
 }
 
-// ---------------------------------------------------------------- ファイル名を整える（Mac 版 RenameModel と同じ）
-interface LibFile { path: string; channel: string; name: string; ext: string }
-interface RnItem { id: string; path: string; channel: string; originalBase: string; newBase: string; idSuffix: string; ext: string; error?: string }
-const ID_SUFFIX = / \[[A-Za-z0-9_-]{11}\]$/;
-let rnItems: RnItem[] = [];
-let rnScope = "";
-
-function splitID(name: string): [string, string] {
-  const m = name.match(ID_SUFFIX);
-  return m ? [name.slice(0, m.index), m[0]] : [name, ""];
-}
-const rnChanged = (i: RnItem) => i.newBase !== i.originalBase;
-function rnFullBase(i: RnItem) {
-  let b = i.newBase;
-  if (i.idSuffix && b.endsWith(i.idSuffix)) b = b.slice(0, -i.idSuffix.length);
-  return b + i.idSuffix;
-}
-function rnNewPath(i: RnItem) { return dirname(i.path) + SEP + rnFullBase(i) + "." + i.ext; }
-function rnChannels(): string[] {
-  const seen = [...new Set(rnItems.map((i) => i.channel))];
-  return seen.sort((a, b) => (a === "") !== (b === "") ? (a === "" ? 1 : -1) : a.localeCompare(b, "ja"));
-}
+// ---------------------------------------------------------------- ファイル名を整える（中身は rename.ts と cleaner.ts。Mac 版 RenameView / RuleViews と同じ）
+const rn = new RenameModel({
+  exists: (path) => invoke("path_exists", { path }),
+  scan: (folder) => invoke("scan_library", { folder }),
+  move: (pairs) => invoke("move_files", { pairs }),
+  load: (name) => invoke("load_store", { name }),
+  save: (name, json) => invoke("save_store", { name, json }),
+  changed: () => rnRender(),
+});
+let rnOnlyChanged = false;
+let rnShowRules = localStorage.getItem("showRenameRules") !== "0";
 const chLabel = (c: string) => c === "" ? "（保存先の直下）" : c;
+const input = (id: string) => $<HTMLInputElement>(id);
+const button = (id: string) => $<HTMLButtonElement>(id);
+const fmtDate = (t: number) => new Date(t).toLocaleString("ja-JP", { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" });
 
-async function rnScan() {
-  const files = await invoke<LibFile[]>("scan_library", { folder: settings.folder });
-  rnItems = files.map((f) => {
-    const [base, suffix] = splitID(f.name);
-    return { id: crypto.randomUUID(), path: f.path, channel: f.channel, originalBase: base, newBase: base, idSuffix: suffix, ext: f.ext };
-  }).sort((a, b) => a.channel.localeCompare(b.channel, "ja") || a.originalBase.localeCompare(b.originalBase, "ja"));
-  const sel = $<HTMLSelectElement>("rnScope");
-  sel.innerHTML = `<option value="">すべてのチャンネル</option>` + rnChannels().map((c) => `<option value="${esc(c)}">${esc(chLabel(c))}</option>`).join("");
-  sel.value = rnChannels().includes(rnScope) ? rnScope : "";
-  rnScope = sel.value;
-  $("renameFolder").textContent = settings.folder;
-  rnValidate();
-  rnRender();
-}
-
-function rnValidate() {
-  rnItems.forEach((i) => (i.error = undefined));
-  for (const ch of rnChannels()) {
-    const group = rnItems.filter((i) => i.channel === ch);
-    const counts = new Map<string, number>();
-    for (const i of group) { const k = rnFullBase(i).normalize("NFC"); counts.set(k, (counts.get(k) ?? 0) + 1); }
-    for (const i of group) {
-      const name = i.newBase.trim();
-      if (!name) { i.error = "名前が空です"; continue; }
-      if (name.startsWith(".")) { i.error = "先頭に . は使えません"; continue; }
-      if (/[\\/:*?"<>|]/.test(name)) { i.error = "\\ / : * ? \" < > | は使えません（全角に）"; continue; }
-      if ((counts.get(rnFullBase(i).normalize("NFC")) ?? 0) > 1) { i.error = "同じフォルダに同じ名前があります"; continue; }
-    }
-  }
-}
-/// 既にあるファイルとの衝突は Rust に聞く（変わった行だけ）
-async function rnCheckExists() {
-  for (const i of rnItems) {
-    if (!rnChanged(i) || i.error) continue;
-    const np = rnNewPath(i);
-    if (np.toLowerCase() !== i.path.toLowerCase() && (await invoke<boolean>("path_exists", { path: np }))) i.error = "その名前のファイルが既にあります";
-  }
-}
-
-function rnApplyReplace() {
-  const search = $<HTMLInputElement>("rnSearch").value;
-  const repl = $<HTMLInputElement>("rnReplace").value;
-  const useRegex = $<HTMLInputElement>("rnRegex").checked;
-  const ic = $<HTMLInputElement>("rnIgnoreCase").checked;
-  if (!search) return;
-  const targets = rnItems.filter((i) => !rnScope || i.channel === rnScope);
-  $("rnHelp").textContent = "置換は「新しい名前」に対してかかるので、何度でも重ねられます。例: 正規表現で「【.*?】」→ 空。ファイル名の末尾の動画 ID「 [xxxxxxxxxxx]」は隠してあり、更新のとき自動で付け直します。";
-  if (useRegex) {
-    let re: RegExp;
-    try { re = new RegExp(search, ic ? "gi" : "g"); } catch (e) { $("rnHelp").textContent = `正規表現が読めません: ${e}`; return; }
-    targets.forEach((i) => (i.newBase = i.newBase.replace(re, repl)));
-  } else {
-    const flags = ic ? "gi" : "g";
-    const re = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), flags);
-    targets.forEach((i) => (i.newBase = i.newBase.replace(re, () => repl)));
-  }
-  rnValidate();
-  rnRender();
+function rnRowHTML(i: RnItem): string {
+  const c = isChanged(i);
+  return `<div class="rn ${c ? "changed" : ""}" data-id="${i.id}">
+    <div class="body">
+      <div class="name"><input type="text" value="${esc(i.newBase)}" data-id="${i.id}" spellcheck="false" />${i.idSuffix ? `<span class="idtag" title="動画 ID${esc(i.idSuffix)} は隠してあります。更新のとき自動で付きます">[ID]</span>` : ""}<span class="ext">.${esc(i.ext)}</span></div>
+      ${c ? `<div class="sub" title="${esc(i.originalBase)}">元: ${esc(i.originalBase)}</div>` : ""}
+      ${i.error ? `<div class="sub err">${esc(i.error)}</div>` : ""}
+    </div>
+    ${c ? `<button class="icon" data-act="reset" title="この行を元に戻す">↶</button>` : ""}
+    <button class="icon" data-act="reveal" title="エクスプローラで表示">🔍</button>
+  </div>`;
 }
 
 function rnRender() {
-  const list = $("rnList");
-  if (rnItems.length === 0) {
-    list.innerHTML = `<div class="empty"><div class="big">📁</div><div>保存先に m4a / mp3 がありません</div></div>`;
+  if ($("renamePanel").hidden) return;
+  const sel = $<HTMLSelectElement>("rnScope");
+  setHTML("rnScope", `<option value="">すべてのチャンネル</option>` + rn.channels.filter(Boolean).map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join(""));
+  sel.value = rn.scope;
+  $("renameFolder").textContent = rn.folder;
+
+  // 一覧。書き直しても、入力中の欄のカーソルは残す
+  const f = document.activeElement as HTMLInputElement | null;
+  const focus = f?.closest("#rnList") && f.dataset.id ? { id: f.dataset.id, a: f.selectionStart, b: f.selectionEnd } : null;
+  let html = "";
+  if (rn.items.length === 0) {
+    html = `<div class="empty">` + (!rn.ready ? `<div>曲を調べています…</div>`
+      : `<div class="big">📁</div><div>${rn.folderMissing ? "保存先が見つかりません（ディスクはつながっていますか）" : "保存先に m4a / mp3 がありません"}</div>`) + `</div>`;
   } else {
-    list.innerHTML = rnChannels().filter((ch) => !rnScope || ch === rnScope).map((ch) => {
-      const group = rnItems.filter((i) => i.channel === ch);
-      const rows = group.map((i) => `
-        <div class="rn ${rnChanged(i) ? "changed" : ""}" data-id="${i.id}">
-          <div class="body">
-            <div class="name"><input type="text" value="${esc(i.newBase)}" data-id="${i.id}" />${i.idSuffix ? `<span class="idtag" title="動画 ID${esc(i.idSuffix)} は隠してあります。更新のとき自動で付きます">[ID]</span>` : ""}<span class="ext">.${esc(i.ext)}</span></div>
-            ${rnChanged(i) ? `<div class="sub">元: ${esc(i.originalBase)}</div>` : ""}
-            ${i.error ? `<div class="sub err">${esc(i.error)}</div>` : ""}
-          </div>
-          ${rnChanged(i) ? `<button class="icon" data-act="reset" title="この行を元に戻す">↶</button>` : ""}
-          <button class="icon" data-act="reveal" title="エクスプローラで表示">🔍</button>
-        </div>`).join("");
-      return `<div class="ch">${ch === "" ? "📁" : "👤"} ${esc(chLabel(ch))} <span class="n">${group.length} 曲</span></div>${rows}`;
-    }).join("");
+    const groups = new Map<string, RnItem[]>();
+    for (const i of rn.targets) if (!rnOnlyChanged || isChanged(i)) groups.set(i.channel, [...(groups.get(i.channel) ?? []), i]);
+    for (const [ch, g] of groups) html += `<div class="ch">${ch === "" ? "📁" : "👤"} ${esc(chLabel(ch))} <span class="n">${g.length} 曲</span></div>` + g.map(rnRowHTML).join("");
+    html ||= `<div class="empty">変更した曲はありません</div>`;
   }
-  const changed = rnItems.filter(rnChanged).length;
-  const errors = rnItems.filter((i) => i.error).length;
-  $("rnStatus").textContent = (errors ? `⚠ ${errors} 件に問題　` : "") + (changed ? `${changed} 件を変更` : "変更なし");
-  $<HTMLButtonElement>("rnCommit").disabled = changed === 0 || errors > 0;
-  $<HTMLButtonElement>("rnResetAll").disabled = changed === 0;
-  $("rnSort").hidden = !rnItems.some((i) => i.channel === "");
+  setHTML("rnList", html);
+  if (focus && document.activeElement === document.body) {
+    const el = document.querySelector<HTMLInputElement>(`#rnList input[data-id="${focus.id}"]`);
+    el?.focus(); el?.setSelectionRange(focus.a, focus.b);
+  }
+  rnRenderRules();
+  rnRenderStatus();
 }
+
+function rnRenderStatus() {
+  const changed = rn.changedCount, errors = rn.errorCount, last = rn.lastBatch;
+  $("rnHelp").textContent = rn.error || "置換も決まりも「新しい名前」に対してかかるので、何度でも重ねられます。「更新」を押すまでファイルは変わりません。末尾の動画 ID「 [xxxxxxxxxxx]」は隠してあり、更新のとき自動で付け直します。";
+  $("rnHelp").classList.toggle("warn", !!rn.error);
+  $("rnStatus").textContent = rn.folderMissing && rn.items.length ? "⚠ 保存先が見つかりません。前に読んだ一覧です" : rn.status || (rn.refreshing ? "フォルダの中身を確かめています…" : "");
+  $("rnErrors").textContent = errors ? `⚠ ${errors} 件に問題` : "";
+  $("rnResetErrors").hidden = errors === 0;
+  $("rnCount").textContent = changed ? `${changed} 件を変更` : "変更なし";
+  button("rnCommit").disabled = changed === 0 || errors > 0;
+  button("rnResetAll").disabled = changed === 0;
+  button("rnUndo").disabled = !rn.undoLabel;
+  button("rnUndo").title = `${rn.undoLabel ? `「${rn.undoLabel}」の前に戻す` : "置換や決まりをかける前に戻す"}（Ctrl+Alt+Z）`;
+  button("rnUndoCommit").disabled = !last;
+  button("rnUndoCommit").title = last ? `${fmtDate(last.date)} に書き換えた ${last.pairs.length} 件のファイル名を元に戻す` : "書き換えの記録はありません";
+  $("rnSort").hidden = !rn.items.some((i) => i.channel === "");
+  $("rnBusy").hidden = !rn.busy;
+  $("rnBusy").textContent = rn.busy;
+}
+
+function rnRenderRules() {
+  $("rnRules").hidden = !rnShowRules;
+  button("rnToggleRules").textContent = rnShowRules ? "決まり ▸" : "決まり ◂";
+  const inScope = (r: CleanRule) => !rn.scope || !r.channel || r.channel.normalize("NFC") === rn.scope.normalize("NFC");
+  setHTML("rlList", rn.rules.map((r, n) => `<div class="rl ${inScope(r) ? "" : "off"}" data-n="${n}">
+    <input type="checkbox" ${r.enabled ? "checked" : ""} />
+    <div class="body" title="${esc(r.pattern)}"><div class="nm">${esc(r.name)}</div><div class="sub">${r.channel ? esc(r.channel) + " だけ" : esc(r.pattern)}</div></div>
+    <div class="mv"><button data-act="up" title="上へ" ${n === 0 ? "disabled" : ""}>▲</button><button data-act="down" title="下へ" ${n === rn.rules.length - 1 ? "disabled" : ""}>▼</button></div>
+    <button class="icon" data-act="edit" title="編集">✎</button>
+    <button class="icon" data-act="run" title="この決まりだけ実行" ${inScope(r) && rn.items.length ? "" : "disabled"}>▶</button>
+  </div>`).join(""));
+  // チェックは HTML の文字が同じでも手で変わっているので、必ず合わせる
+  document.querySelectorAll<HTMLInputElement>("#rlList input").forEach((el, n) => { el.checked = rn.rules[n].enabled; });
+  button("rlRun").disabled = !rn.items.length || !rn.rules.some((r) => r.enabled);
+  button("rlFind").disabled = !rn.items.length;
+}
+
+const rnReplaceArgs = (): [string, string, boolean, boolean] =>
+  [input("rnSearch").value, input("rnReplace").value, input("rnRegex").checked, input("rnIgnoreCase").checked];
 
 function bindRename() {
   const list = $("rnList");
-  // 名前の編集: 行を作り直すとフォーカスが飛ぶので、入力中は文字だけ反映し、確定（change）で描き直す
+  // 名前の編集: 入力中は文字だけ反映し、確定（change）で行を描き直す
   list.addEventListener("input", (ev) => {
     const inp = ev.target as HTMLInputElement;
-    if (inp.tagName !== "INPUT") return;
-    const item = rnItems.find((i) => i.id === inp.dataset.id);
-    if (item) { item.newBase = inp.value; rnValidate(); const row = inp.closest(".rn")!; row.classList.toggle("changed", rnChanged(item)); }
+    const item = rn.items.find((i) => i.id === inp.dataset.id);
+    if (!item) return;
+    item.newBase = inp.value;
+    rn.validate();
+    lastHTML.delete("rnList");       // 画面のほうが先に変わったので、次は必ず描き直す
+    inp.closest(".rn")!.classList.toggle("changed", isChanged(item));
+    rnRenderStatus();
   });
-  list.addEventListener("change", (ev) => { if ((ev.target as HTMLElement).tagName === "INPUT") rnRender(); });
+  // ボタンを押したために確定したときは、離すまで待つ（先に描き直すと、押したボタンが無くなってクリックが届かない）
+  let pressing = false;
+  document.addEventListener("pointerdown", () => { pressing = true; }, true);
+  for (const t of ["pointerup", "pointercancel"]) document.addEventListener(t, () => { pressing = false; }, true);
+  list.addEventListener("change", () => {
+    if (pressing) document.addEventListener("pointerup", () => setTimeout(rnRender), { once: true }); else rnRender();
+  });
   list.addEventListener("click", async (ev) => {
     const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>("button[data-act]");
-    if (!btn) return;
-    const item = rnItems.find((i) => i.id === btn.closest<HTMLElement>(".rn")!.dataset.id);
+    const item = btn && rn.items.find((i) => i.id === btn.closest<HTMLElement>(".rn")!.dataset.id);
     if (!item) return;
-    if (btn.dataset.act === "reset") { item.newBase = item.originalBase; rnValidate(); rnRender(); }
+    if (btn.dataset.act === "reset") { item.newBase = item.originalBase; rn.validate(); lastHTML.delete("rnList"); rnRender(); }
     if (btn.dataset.act === "reveal") await invoke("reveal", { path: item.path });
   });
-  $("rnApply").addEventListener("click", rnApplyReplace);
-  $("rnSearch").addEventListener("keydown", (e) => { if (e.key === "Enter") rnApplyReplace(); });
-  $("rnReplace").addEventListener("keydown", (e) => { if (e.key === "Enter") rnApplyReplace(); });
-  $<HTMLSelectElement>("rnScope").addEventListener("change", (e) => { rnScope = (e.target as HTMLSelectElement).value; rnRender(); });
-  $("rnResetAll").addEventListener("click", () => { rnItems.forEach((i) => (i.newBase = i.originalBase)); rnValidate(); rnRender(); });
-  $("rnRescan").addEventListener("click", rnScan);
+  const replace = () => rn.replace(...rnReplaceArgs());
+  $("rnApply").addEventListener("click", replace);
+  for (const id of ["rnSearch", "rnReplace"]) $(id).addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) replace(); });
+  $("rnToRule").addEventListener("click", () => { if (input("rnSearch").value) openRule(rn.ruleFromSearch(...rnReplaceArgs())); });
+  $("rnScope").addEventListener("change", (e) => { rn.scope = (e.target as HTMLSelectElement).value; rnRender(); $("rnList").scrollTop = 0; });
+  $("rnOnlyChanged").addEventListener("change", () => { rnOnlyChanged = input("rnOnlyChanged").checked; rnRender(); });
+  $("rnToggleRules").addEventListener("click", () => { rnShowRules = !rnShowRules; localStorage.setItem("showRenameRules", rnShowRules ? "1" : "0"); rnRender(); });
+  $("rnUndo").addEventListener("click", () => rn.undoEdit());
+  $("rnResetAll").addEventListener("click", () => rn.resetAll());
+  $("rnResetErrors").addEventListener("click", () => rn.resetErrors());
+  $("rnRescan").addEventListener("click", () => rn.refresh());
   $("rnClose").addEventListener("click", () => { $("renamePanel").hidden = true; });
-  $("rnSort").addEventListener("click", async () => { await sortIntoChannels(); await rnScan(); });
+  $("rnSort").addEventListener("click", async () => { await sortIntoChannels(); await rn.refresh(); });
+  const showFailed = async (failed: string[]) => {
+    if (failed.length) await message(failed.slice(0, 8).join("\n") + (failed.length > 8 ? `\nほか ${failed.length - 8} 件` : ""), { title: `${failed.length} 件は名前を変えられませんでした`, kind: "warning" });
+  };
   $("rnCommit").addEventListener("click", async () => {
-    rnValidate();
-    await rnCheckExists();
-    rnRender();
-    const changed = rnItems.filter(rnChanged);
-    if (changed.length === 0 || rnItems.some((i) => i.error)) return;
-    const ok = await ask(`${changed.length} 件のファイル名を書き換えます。\n曲の中のタイトル（タグ）はそのままです。`, { title: "更新", okLabel: "更新", cancelLabel: "キャンセル" });
-    if (!ok) return;
-    const results = await invoke<{ from: string; ok: boolean; error: string | null }[]>("move_files", {
-      pairs: changed.map((i) => ({ from: i.path, to: rnNewPath(i) })),
-    });
-    let okCount = 0; const failed: string[] = [];
-    for (const r of results) {
-      const i = changed.find((x) => x.path === r.from)!;
-      if (r.ok) { i.path = rnNewPath(i); i.originalBase = i.newBase; okCount++; } else { i.error = r.error ?? "失敗"; failed.push(`${i.originalBase}: ${r.error}`); }
+    const n = rn.changedCount;
+    if (!n || rn.errorCount) return;
+    if (await ask(`${n} 件のファイル名を書き換えます。\n曲の中のタイトル（タグ）はそのままです。書き換えたあとでも「前回の更新を元に戻す」で戻せます。`, { title: "更新", okLabel: "更新", cancelLabel: "キャンセル" })) await showFailed(await rn.commit());
+  });
+  $("rnUndoCommit").addEventListener("click", async () => {
+    const b = rn.lastBatch;
+    if (!b) return;
+    if (await ask(`${fmtDate(b.date)} に書き換えた ${b.pairs.length} 件を、元のファイル名に戻します。`, { title: "前回の更新を元に戻す", okLabel: "元に戻す", cancelLabel: "キャンセル" })) await showFailed(await rn.undoCommit());
+  });
+
+  // 整理の決まり
+  $("rlList").addEventListener("change", (ev) => {
+    const row = (ev.target as HTMLElement).closest<HTMLElement>(".rl")!;
+    rn.rules[Number(row.dataset.n)].enabled = (ev.target as HTMLInputElement).checked;
+    rn.saveRules(); rnRenderRules();
+  });
+  $("rlList").addEventListener("click", (ev) => {
+    const act = (ev.target as HTMLElement).closest<HTMLButtonElement>("button[data-act]")?.dataset.act;
+    if (!act) return;
+    const n = Number((ev.target as HTMLElement).closest<HTMLElement>(".rl")!.dataset.n);
+    if (act === "run") rn.run([rn.rules[n]]);
+    if (act === "edit") openRule(rn.rules[n]);
+    if (act === "up" || act === "down") {
+      const to = act === "up" ? n - 1 : n + 1;
+      [rn.rules[n], rn.rules[to]] = [rn.rules[to], rn.rules[n]];
+      rn.saveRules(); rnRenderRules();
     }
-    rnRender();
-    await message(failed.length ? `${okCount} 件を変え、${failed.length} 件は失敗しました\n${failed.join("\n")}` : `${okCount} 件の名前を変えました`, { title: "更新" });
+  });
+  $("rlList").addEventListener("dblclick", (ev) => {
+    if ((ev.target as HTMLElement).closest(".body")) openRule(rn.rules[Number((ev.target as HTMLElement).closest<HTMLElement>(".rl")!.dataset.n)]);
+  });
+  $("rlTidy").addEventListener("change", () => { rn.tidyUp = input("rlTidy").checked; });
+  $("rlRun").addEventListener("click", () => rn.runEnabled());
+  $("rlNew").addEventListener("click", () => openRule(newRule({ channel: rn.scope, enabled: true })));
+  $("rlDefaults").addEventListener("click", (e) => { e.preventDefault(); rn.restoreDefaults(); rnRenderRules(); });
+  $("rlFind").addEventListener("click", openPhrases);
+  bindRule();
+  bindPhrases();
+}
+async function openRename() {
+  $("renamePanel").hidden = false;
+  rnRender();
+  input("rnSearch").focus();
+  await rn.open(settings.folder);
+}
+
+// 決まりを作る・直す
+let reRule: CleanRule = newRule({});
+function openRule(r: CleanRule) {
+  reRule = r;
+  input("reName").value = r.name; input("rePattern").value = r.pattern; input("reReplace").value = r.replacement;
+  input("reIgnoreCase").checked = r.ignoreCase;
+  const chs = rn.channels.filter(Boolean);
+  if (r.channel && !chs.includes(r.channel)) chs.push(r.channel);
+  const sel = $<HTMLSelectElement>("reChannel");
+  sel.innerHTML = `<option value="">すべて</option>` + chs.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
+  sel.value = r.channel;
+  $("reDelete").hidden = !rn.rules.includes(r);
+  $("rulePanel").hidden = false;
+  input(r.pattern ? "reName" : "rePattern").focus();
+  rePreview();
+}
+const reValue = (): CleanRule => ({
+  ...reRule, name: input("reName").value.trim() || input("rePattern").value, pattern: input("rePattern").value.normalize("NFC"),
+  replacement: input("reReplace").value, ignoreCase: input("reIgnoreCase").checked, channel: $<HTMLSelectElement>("reChannel").value,
+});
+function rePreview() {
+  const r = reValue();
+  let problem = "";
+  if (r.pattern) try { if (compile(r.pattern, r.ignoreCase).test("")) problem = "何もないところにも当てはまる式です"; } catch { problem = "正規表現が読めません"; }
+  const ok = !!r.pattern && !problem;
+  button("reSave").disabled = !ok;
+  button("reToSearch").disabled = !ok;
+  const rows = ok ? rn.preview(r) : [];
+  $("rePreview").innerHTML = problem ? `<span class="sub err">${problem}</span>`
+    : rows.map(([a, b]) => `<div class="sub">${esc(a)}</div><div>→ ${esc(b)}</div>`).join("") || `<span class="sub">当てはまる曲はありません</span>`;
+}
+function bindRule() {
+  const close = () => { $("rulePanel").hidden = true; };
+  for (const id of ["rePattern", "reReplace"]) $(id).addEventListener("input", rePreview);
+  for (const id of ["reIgnoreCase", "reChannel"]) $(id).addEventListener("change", rePreview);
+  $("reCancel").addEventListener("click", close);
+  $("reSave").addEventListener("click", () => {
+    const n = rn.rules.indexOf(reRule), r = reValue();
+    if (n >= 0) { rn.rules[n] = r; rn.saveRules(); } else rn.addOnTop([r]);
+    close(); rnRenderRules();
+  });
+  $("reDelete").addEventListener("click", async () => {
+    if (!(await ask(`決まり「${reRule.name}」を消しますか？`, { title: "整理の決まり", okLabel: "消す", cancelLabel: "キャンセル" }))) return;
+    rn.rules = rn.rules.filter((r) => r !== reRule);
+    rn.saveRules(); close(); rnRenderRules();
+  });
+  $("reToSearch").addEventListener("click", () => {
+    const r = reValue();
+    input("rnSearch").value = r.pattern; input("rnReplace").value = r.replacement;
+    input("rnRegex").checked = true; input("rnIgnoreCase").checked = r.ignoreCase;
+    close();
   });
 }
-async function openRename() { $("renamePanel").hidden = false; await rnScan(); $<HTMLInputElement>("rnSearch").focus(); }
+
+// よく付いている語
+let phItems: CommonPhrase[] = [];
+let phPicked = new Set<number>();
+function openPhrases() {
+  phItems = rn.phrases();
+  phPicked = new Set(phItems.flatMap((p, n) => (isLikely(p) ? [n] : [])));
+  let ch: string | null = null;
+  $("phList").innerHTML = phItems.map((p, n) => {
+    const head = p.channel === ch ? "" : `<div class="ch">${esc(chLabel(p.channel))}</div>`;
+    ch = p.channel;
+    return `${head}<label class="ph"><input type="checkbox" data-n="${n}" ${phPicked.has(n) ? "checked" : ""} /><div class="body"><div>${esc(p.text)} <span class="note">${p.count} / ${p.total} 曲</span></div><div class="sub">例: ${esc(p.example)}</div></div></label>`;
+  }).join("") || `<div class="empty">よく付いている語は見つかりませんでした</div>`;
+  $("phrasePanel").hidden = false;
+  $("phList").scrollTop = 0;
+  phRenderButton();
+}
+function phRenderButton() { button("phApply").textContent = `${phPicked.size} 個の語を削除`; button("phApply").disabled = phPicked.size === 0; }
+function bindPhrases() {
+  $("phList").addEventListener("change", (ev) => {
+    const el = ev.target as HTMLInputElement, n = Number(el.dataset.n);
+    if (el.checked) phPicked.add(n); else phPicked.delete(n);
+    phRenderButton();
+  });
+  $("phCancel").addEventListener("click", () => { $("phrasePanel").hidden = true; });
+  $("phApply").addEventListener("click", () => {
+    // 長い語から先に消す（短い語が長い語の一部のとき、残りかすを出さない）
+    const rules = phItems.filter((_, n) => phPicked.has(n)).sort((a, b) => b.text.length - a.text.length).map(phraseRule);
+    if (input("phKeep").checked) rn.addOnTop(rules);
+    $("phrasePanel").hidden = true;
+    rn.run(rules);
+  });
+}
 
 // ---------------------------------------------------------------- 直下の曲をチャンネルに振り分ける（埋め込んだアーティスト名で）
 function ytdlpFolderName(artist: string): string {
@@ -807,7 +924,7 @@ let fvSelected: string | null = null;   // 選んでいるチャンネル。null
 async function folderVideoIDs(folder: string): Promise<string[]> {
   const files = (await invoke<LibFile[]>("scan_library", { folder: settings.folder })).filter((f) => f.channel.normalize("NFC") === folder);
   files.sort((a, b) => a.name.localeCompare(b.name, "ja"));
-  const ids: (string | null)[] = files.map((f) => splitID(f.name)[1].slice(2, -1) || null);
+  const ids: (string | null)[] = files.map((f) => videoIDOf(f.name));
   const rest = files.map((_, i) => i).filter((i) => !ids[i]);
   // ffprobe は 1 曲ずつしか読めないので、4 つずつ並べて動かす
   if (tools.ffmpeg) await Promise.all([0, 1, 2, 3].map(async () => {
@@ -1001,7 +1118,13 @@ async function main() {
     if (mod && e.shiftKey && e.key.toLowerCase() === "o") { e.preventDefault(); openPath(settings.folder); }
     if (mod && e.shiftKey && e.key.toLowerCase() === "f") { e.preventDefault(); openFavorites(); }
     if (mod && !e.shiftKey && e.key.toLowerCase() === "r") { e.preventDefault(); openRename(); }
-    if (e.key === "Escape") { $("settingsPanel").hidden = true; $("renamePanel").hidden = true; $("searchPanel").hidden = true; $("favPanel").hidden = true; }
+    if (mod && e.altKey && e.code === "KeyZ" && !$("renamePanel").hidden) { e.preventDefault(); rn.undoEdit(); }
+    if (e.key === "Escape" && !e.isComposing) {
+      // 上に重なっている窓から 1 つずつ閉じる
+      const top = ["rulePanel", "phrasePanel"].find((id) => !$(id).hidden);
+      if (top) { $(top).hidden = true; return; }
+      $("settingsPanel").hidden = true; $("renamePanel").hidden = true; $("searchPanel").hidden = true; $("favPanel").hidden = true;
+    }
   });
   // URL のドラッグ＆ドロップ
   document.addEventListener("dragover", (e) => e.preventDefault());
@@ -1030,5 +1153,10 @@ async function main() {
   if (q) openSearch(q);
   if (await invoke<string | null>("favorites_override")) openFavorites();   // 動作確認用
   if (settings.checkFavorites && tools.ytdlp) favorites.check();
+  await rn.open(settings.folder);   // 曲の一覧を先に読んでおく（窓を開いたときにすぐ出せるように）
+  const r = await invoke<string | null>("rename_override");   // 動作確認用
+  if (r) await openRename();
+  if (r === "rules") rn.runEnabled();
+  if (r === "phrases") openPhrases();
 }
 main();

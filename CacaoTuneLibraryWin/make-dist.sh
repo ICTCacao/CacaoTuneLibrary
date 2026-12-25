@@ -29,8 +29,13 @@ fi
 if ! LC_ALL=C grep -aqF "Windows 版 $ver" "$rel/cacaotunelibrarywin.exe"; then
   echo "exe の版が $ver ではありません（古いビルド）。--no-build を外して作り直してください: $rel"; exit 1
 fi
-setup=$(ls $rel/bundle/nsis/*-setup.exe | head -1)
-[[ -f "$setup" ]] || { echo "setup.exe が見つかりません（先にビルド）: $rel"; exit 1; }
+# 前の版の setup.exe も残っているので、必ず今の版を名指しする（名前順の先頭を取ると 1.0.10 などの古いものになる）
+setup=$rel/bundle/nsis/CacaoTuneLibrary_${ver}_$arch-setup.exe
+[[ -f "$setup" ]] || { echo "setup.exe が見つかりません（先にビルド）: $setup"; exit 1; }
+# インストーラの中の exe も今の版か確かめる（brew install sevenzip）
+command -v 7zz >/dev/null || { echo "7zz がありません（brew install sevenzip）。インストーラの中身を確かめられません"; exit 1; }
+7zz e -so "$setup" cacaotunelibrarywin.exe 2>/dev/null | LC_ALL=C grep -aF "Windows 版 $ver" >/dev/null \
+  || { echo "インストーラの中の exe が $ver ではありません: $setup"; exit 1; }
 mkdir -p ../dist
 rm -f ../dist/CacaoTuneLibrary-*-Windows-$arch-setup.exe ../dist/CacaoTuneLibrary-*-Windows-$arch.zip
 cp "$setup" "../dist/CacaoTuneLibrary-$ver-Windows-$arch-setup.exe"

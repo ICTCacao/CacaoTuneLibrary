@@ -14,7 +14,7 @@ YouTube の URL を貼り付けると、音声だけを **m4a（または mp3）
 | 検索 | URL でなく曲名・アーティスト名を入れて Return すると YouTube を検索し、結果（題名・チャンネル・長さ・再生数・サムネイル）から選んで追加 |
 | お気に入り | チャンネルを登録しておくと、新着だけをまとめて保存できる |
 
-**Windows 版**（Windows 10 / 11）もある（`CacaoTuneLibraryWin/`）。「曲の情報を整える」と、ファイル名の「整理の決まり」・元に戻す・索引のほかは、できることは同じで、yt-dlp・ffmpeg・deno は
+**Windows 版**（Windows 10 / 11）もある（`CacaoTuneLibraryWin/`）。「曲の情報を整える」のほかは、できることは同じで、yt-dlp・ffmpeg・deno は
 アプリが初回に GitHub から取ってくる（Homebrew は要らない）。保存した曲のカバー画像は、エクスプローラがそのままサムネイルに使う。
 
 ## 入手
@@ -59,14 +59,18 @@ URL を追加した直後に yt-dlp で題名・チャンネル名・サムネ�
 最後に「更新」で一括して書き換える。同じ名前の重複や既にあるファイルは赤く出て、直すまで更新できない。
 ファイル名の末尾の動画 ID「 [xxxxxxxxxxx]」は一覧に出さず、更新のとき自動で付け直す。曲の中のタイトル（タグ）は変えない。
 
-Mac 版（1.0.19〜）では、さらに次のことができる。
+1.0.19 からは、さらに次のことができる（Mac / Windows）。
 
 - **よく付いている語を探す**: 「EMO音」のように、チャンネルの多くの曲名に付いている語を見つけ、選んで消す。
 - **整理の決まり**: 【】を中身ごと削除、【】「」『』のカッコだけ削除、などの正規表現の一覧。チェックしたものをまとめて、または ▶ で 1 つだけ実行する。
-  追加・編集・並べ替えができ、チャンネルを限ることもできる。`~/Library/Application Support/CacaoTuneLibrary/rename-rules.json` に置く。
-- **元に戻す**: 更新の前は「1 つ戻す」（⌥⌘Z）。更新のあとは「前回の更新を元に戻す…」で、アプリを閉じたあとでも新しい回から順に戻せる（30 回ぶん）。
+  追加・編集・並べ替えができ、チャンネルを限ることもできる。`~/Library/Application Support/CacaoTuneLibrary/rename-rules.json` に置く（ファイルの形は Mac / Windows で同じ）。
+- **元に戻す**: 更新の前は「1 つ戻す」（⌥⌘Z / Ctrl+Alt+Z）。更新のあとは「前回の更新を元に戻す…」で、アプリを閉じたあとでも新しい回から順に戻せる（30 回ぶん）。
 - **索引**: 曲の一覧・カバー画像・タグを Mac 本体に覚えておき、次からはすぐ表示して、裏でフォルダの中身と突き合わせる。
   1 曲ずつ読むのは新しい曲と変わった曲だけ。保存したときにも足す。`~/Library/Application Support/CacaoTuneLibrary/index/` に置く（消しても作り直される）。
+  Windows 版が覚えるのは曲の一覧だけ（カバー画像は一覧に出さない）。
+
+Windows 版では、決まり・記録・索引を `%LOCALAPPDATA%\com.ictcacao.cacaotunelibrarywin\` の
+`rename-rules.json`・`rename-history.json`・`library-index.json` に置く。
 
 **曲の情報を整える**（⇧⌘I、または窓の下のボタン。Mac 版のみ）では、ファイル名とは別に、曲の中の情報（タグ）を直せる。
 タイトル・アーティスト・アルバム・アルバムアーティスト・ジャンル・日付・トラック番号・コメント・説明を、
@@ -125,7 +129,9 @@ CacaoTuneLibrary/
 
 ```
 CacaoTuneLibraryWin/
-├── src/main.ts          # 画面と、yt-dlp の出力の読み取り（Mac 版の AppModel / Downloader / RenameModel と同じ考え方）
+├── src/main.ts          # 画面と、yt-dlp の出力の読み取り（Mac 版の AppModel / Downloader と同じ考え方）
+├── src/rename.ts        # ファイル名を整える（一覧・置換・更新・元に戻す。Mac 版の RenameModel / RenameHistory と同じ考え方）
+├── src/cleaner.ts       # 整理の決まりと、よく付いている語の検出（Mac 版の CleanRules と同じ結果になるようにそろえる）
 ├── src/favorites.ts     # お気に入りチャンネルと新着の判定（Mac 版の Favorites と同じ考え方）
 ├── src/styles.css
 ├── src-tauri/src/lib.rs # yt-dlp / ffmpeg / curl / tar の起動、保存先の読み取り、ファイルの移動

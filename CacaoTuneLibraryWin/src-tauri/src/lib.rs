@@ -278,7 +278,7 @@ async fn install_tools(app: AppHandle) -> Result<ToolStatus, String> {
 struct LibFile { path: String, channel: String, name: String, ext: String }
 
 /// 保存先の中の m4a / mp3（直下と、1 段下のチャンネルフォルダ）
-#[tauri::command]
+#[tauri::command(async)]
 fn scan_library(folder: String) -> Vec<LibFile> {
     fn is_audio(p: &Path) -> bool {
         matches!(p.extension().and_then(|e| e.to_str()).map(|e| e.to_lowercase()).as_deref(), Some("m4a") | Some("mp3"))
@@ -316,13 +316,21 @@ struct MovePair { from: String, to: String }
 #[derive(Serialize)]
 struct MoveResult { from: String, ok: bool, error: Option<String> }
 
+/// 2 つのパスが同じファイルを指しているか（大文字小文字だけ変えるとき）
+fn same_file(a: &Path, b: &Path) -> bool {
+    matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
+}
+
 /// ファイルを移す・名前を変える。隣の同名 jpg も一緒に。移し先が既にあれば失敗
-#[tauri::command]
+#[tauri::command(async)]
 fn move_files(pairs: Vec<MovePair>) -> Vec<MoveResult> {
     pairs.into_iter().map(|p| {
         let from = PathBuf::from(&p.from);
         let to = PathBuf::from(&p.to);
-        if to.exists() && from != to {
+        if !from.exists() {
+            return MoveResult { from: p.from, ok: false, error: Some("ファイルが見つかりません".into()) };
+        }
+        if to.exists() && !same_file(&from, &to) {
             return MoveResult { from: p.from, ok: false, error: Some("移し先に同じ名前のファイルがあります".into()) };
         }
         if let Some(dir) = to.parent() { let _ = std::fs::create_dir_all(dir); }
@@ -383,29 +391,60 @@ fn favorites_override() -> Option<String> {
     std::env::var("CACAOTUNELIBRARY_FAVORITES").ok().filter(|s| !s.is_empty())
 }
 
-/// 登録を読む。まだ無ければ None。壊れていて読めないファイルは、上書きしないように名前を変えて残す
-#[tauri::command]
-fn load_favorites(app: AppHandle) -> Result<Option<String>, String> {
-    let file = favorites_file(&app)?;
-    let bytes = match std::fs::read(&file) {
+/// JSON のファイルを読む。まだ無ければ None。壊れていて読めないファイルは、上書きしないように名前を変えて残す
+fn read_json(file: &Path, valid: impl Fn(&serde_json::Value) -> bool) -> Result<Option<String>, String> {
+    let bytes = match std::fs::read(file) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("{}: {}", file.display(), e)),
     };
-    let ok = serde_json::from_slice::<serde_json::Value>(&bytes).map(|v| v["channels"].is_array() && v["saved"].is_array()).unwrap_or(false);
-    if ok { return Ok(String::from_utf8(bytes).ok()); }
+    if serde_json::from_slice::<serde_json::Value>(&bytes).map(|v| valid(&v)).unwrap_or(false) { return Ok(String::from_utf8(bytes).ok()); }
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    std::fs::rename(&file, file.with_extension(format!("broken-{stamp}.json"))).map_err(|e| e.to_string())?;
+    std::fs::rename(file, file.with_extension(format!("broken-{stamp}.json"))).map_err(|e| e.to_string())?;
     Ok(None)
 }
 
-/// 登録を書く。途中で落ちても壊れないように、隣に書いてから置き換える
-#[tauri::command]
-fn save_favorites(app: AppHandle, json: String) -> Result<(), String> {
-    let file = favorites_file(&app)?;
+/// JSON のファイルを書く。途中で落ちても壊れないように、隣に書いてから置き換える
+fn write_json(file: &Path, json: &str) -> Result<(), String> {
     if let Some(dir) = file.parent() { std::fs::create_dir_all(dir).map_err(|e| e.to_string())?; }
     let tmp = file.with_extension("tmp");
-    std::fs::write(&tmp, json).and_then(|_| std::fs::rename(&tmp, &file)).map_err(|e| format!("{}: {}", file.display(), e))
+    std::fs::write(&tmp, json).and_then(|_| std::fs::rename(&tmp, file)).map_err(|e| format!("{}: {}", file.display(), e))
+}
+
+#[tauri::command]
+fn load_favorites(app: AppHandle) -> Result<Option<String>, String> {
+    read_json(&favorites_file(&app)?, |v| v["channels"].is_array() && v["saved"].is_array())
+}
+
+#[tauri::command]
+fn save_favorites(app: AppHandle, json: String) -> Result<(), String> {
+    write_json(&favorites_file(&app)?, &json)
+}
+
+/// 整理の決まり・書き換えの記録・曲の一覧を置くファイル。動作確認用に環境変数 CACAOTUNELIBRARY_SUPPORT で場所を差し替えられる
+fn store_file(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
+    if !["rename-rules", "rename-history", "library-index"].contains(&name) { return Err(format!("知らない名前です: {name}")); }
+    let dir = match std::env::var("CACAOTUNELIBRARY_SUPPORT") {
+        Ok(d) if !d.is_empty() => PathBuf::from(d),
+        _ => app.path().app_local_data_dir().map_err(|e| e.to_string())?,
+    };
+    Ok(dir.join(format!("{name}.json")))
+}
+
+#[tauri::command(async)]
+fn load_store(app: AppHandle, name: String) -> Result<Option<String>, String> {
+    read_json(&store_file(&app, &name)?, |v| if name == "library-index" { v["files"].is_array() } else { v.is_array() })
+}
+
+#[tauri::command(async)]
+fn save_store(app: AppHandle, name: String, json: String) -> Result<(), String> {
+    write_json(&store_file(&app, &name)?, &json)
+}
+
+/// 動作確認用: 環境変数 CACAOTUNELIBRARY_RENAME があれば、起動と同時に「ファイル名を整える」を開く（rules なら決まりもかける、phrases なら語も探す）
+#[tauri::command]
+fn rename_override() -> Option<String> {
+    std::env::var("CACAOTUNELIBRARY_RENAME").ok().filter(|s| !s.is_empty())
 }
 
 /// エクスプローラ（Finder）でそのファイルを選んで見せる
@@ -439,7 +478,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             tool_status, run_capture, start_download, cancel_download, install_tools,
             scan_library, move_files, path_exists, ensure_dir, remove_file, default_folder, folder_override, search_override, reveal,
-            favorites_override, load_favorites, save_favorites
+            favorites_override, load_favorites, save_favorites, load_store, save_store, rename_override
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

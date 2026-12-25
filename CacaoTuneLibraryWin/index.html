@@ -121,30 +121,88 @@
 
     <!-- ファイル名を整える -->
     <div id="renamePanel" class="overlay" hidden>
-      <div class="panel wide">
+      <div class="panel wide rename">
         <h2>ファイル名を整える <span id="renameFolder" class="path small"></span></h2>
         <div class="row">
           <input id="rnSearch" type="text" placeholder="検索" />
           <span>→</span>
           <input id="rnReplace" type="text" placeholder="置換（空なら削除）" />
           <button id="rnApply" class="primary">置換</button>
+          <button id="rnToRule" title="この検索・置換を「整理の決まり」に入れて、次からも使えるようにする">決まりに登録…</button>
         </div>
-        <div class="row">
+        <div class="row wrap">
           <label><input type="checkbox" id="rnRegex" /> 正規表現</label>
           <label><input type="checkbox" id="rnIgnoreCase" /> 大文字小文字を区別しない</label>
           <span class="label">対象</span><select id="rnScope"></select>
           <span class="spacer"></span>
-          <button id="rnResetAll">すべて元に戻す</button>
+          <label><input type="checkbox" id="rnOnlyChanged" /> 変更だけ表示</label>
+          <button id="rnToggleRules" title="整理の決まりを出す・隠す">決まり ▸</button>
         </div>
-        <p class="note" id="rnHelp">置換は「新しい名前」に対してかかるので、何度でも重ねられます。例: 正規表現で「【.*?】」→ 空。ファイル名の末尾の動画 ID「 [xxxxxxxxxxx]」は隠してあり、更新のとき自動で付け直します。</p>
-        <div id="rnList" class="list tall"></div>
+        <p class="note" id="rnHelp"></p>
+        <div class="rnmain">
+          <div id="rnList" class="list"></div>
+          <div id="rnRules" class="rules">
+            <div class="row"><b>整理の決まり</b><span class="spacer"></span><button id="rlNew" title="新しい決まりを作る">＋</button></div>
+            <button id="rlFind" title="「EMO音」のように、チャンネルの多くの曲に付いている語を見つけて削除する（対象を選んでおくと、そこだけ）">🔎 よく付いている語を探す…</button>
+            <div id="rlList" class="list"></div>
+            <label class="small"><input type="checkbox" id="rlTidy" checked /> 余った空白・区切り（｜ など）も片づける</label>
+            <button id="rlRun" class="primary">チェックした決まりを実行</button>
+            <div class="note">上から順にかかります。<a href="#" id="rlDefaults" title="最初から入っていた決まりのうち、消したものを戻す">最初の決まりを戻す</a></div>
+          </div>
+        </div>
         <div class="row">
-          <button id="rnRescan">↻ 読み直す</button>
-          <button id="rnSort" hidden>直下の曲をチャンネルに振り分ける</button>
-          <span class="spacer"></span>
           <span id="rnStatus" class="note"></span>
+          <span class="spacer"></span>
+          <span id="rnErrors" class="warn note"></span>
+          <button id="rnResetErrors" hidden>問題のある行を戻す</button>
+        </div>
+        <div class="row wrap">
+          <button id="rnRescan" title="フォルダの中身を読み直す。書きかけの名前は残ります">↻ 読み直す</button>
+          <button id="rnSort" hidden>直下の曲を振り分ける</button>
+          <button id="rnUndoCommit">前回の更新を元に戻す…</button>
+          <span class="spacer"></span>
+          <button id="rnUndo">↶ 1 つ戻す</button>
+          <button id="rnResetAll">すべて元に戻す</button>
+          <span id="rnCount" class="note"></span>
           <button id="rnCommit" class="primary" disabled>更新</button>
           <button id="rnClose">閉じる</button>
+        </div>
+        <div id="rnBusy" class="busy" hidden></div>
+      </div>
+    </div>
+
+    <!-- 整理の決まりを作る・直す -->
+    <div id="rulePanel" class="overlay" hidden>
+      <div class="panel">
+        <h2>整理の決まり</h2>
+        <div class="row"><span class="label wide">名前</span><input id="reName" type="text" placeholder="例: 【】を中身ごと削除" /></div>
+        <div class="row"><span class="label wide">探すもの（正規表現）</span><input id="rePattern" type="text" class="mono" placeholder="例: 【[^【】]*】" autocomplete="off" spellcheck="false" /></div>
+        <div class="row"><span class="label wide">置き換え（空なら削除）</span><input id="reReplace" type="text" /></div>
+        <div class="row"><span class="label wide">使うチャンネル</span><select id="reChannel"></select><label><input type="checkbox" id="reIgnoreCase" /> 大文字小文字を区別しない</label></div>
+        <h3>試すとこうなります</h3>
+        <div id="rePreview" class="out preview"></div>
+        <div class="row end">
+          <button id="reDelete">消す</button>
+          <button id="reToSearch" title="検索・置換の欄に入れて、手で直しながら使う">検索・置換の欄に入れる</button>
+          <span class="spacer"></span>
+          <button id="reCancel">キャンセル</button>
+          <button id="reSave" class="primary">保存</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- よく付いている語 -->
+    <div id="phrasePanel" class="overlay" hidden>
+      <div class="panel tallpanel">
+        <h2>よく付いている語</h2>
+        <p class="note">多くの曲名に付いている語です。消すものにチェックを付けてください。半分以上の曲に付いている語には、最初からチェックが付いています。</p>
+        <div id="phList" class="list tall"></div>
+        <label><input type="checkbox" id="phKeep" checked /> 整理の決まりにも登録する（新しく保存した曲にも、次から使える）</label>
+        <div class="row">
+          <span class="note">ファイルは「更新」を押すまで変わりません</span>
+          <span class="spacer"></span>
+          <button id="phCancel">キャンセル</button>
+          <button id="phApply" class="primary">削除</button>
         </div>
       </div>
     </div>
