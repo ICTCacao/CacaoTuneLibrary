@@ -35,6 +35,7 @@
         <span id="toolStatus"></span>
         <span class="spacer"></span>
         <button id="btnRename" title="保存した曲をチャンネルごとに並べて、検索・置換で名前を付け直す（Ctrl+R）">✎ ファイル名を整える</button>
+        <button id="btnUsb" title="選んだ曲を、車のナビで化けない名前とタグにして USB メモリに入れる（Ctrl+Shift+U）">🚗 USB にコピー</button>
         <button id="btnClear" hidden>終わったものを消す</button>
       </footer>
     </main>
@@ -135,6 +136,7 @@
           <label><input type="checkbox" id="rnIgnoreCase" /> 大文字小文字を区別しない</label>
           <span class="label">対象</span><select id="rnScope"></select>
           <span class="spacer"></span>
+          <button id="rnRepair" title="車のナビなどで化けそうな文字を直します。⧸ は ／ に、飾り文字は普通の英字に。絵文字は消します" hidden></button>
           <label><input type="checkbox" id="rnOnlyChanged" /> 変更だけ表示</label>
           <button id="rnToggleRules" title="整理の決まりを出す・隠す">決まり ▸</button>
         </div>
@@ -158,6 +160,7 @@
         </div>
         <div class="row wrap">
           <button id="rnRescan" title="フォルダの中身を読み直す。書きかけの名前は残ります">↻ 読み直す</button>
+          <button id="rnTags" title="「対象」の曲のタイトル（タグ）をファイル名にそろえる・化けそうな文字を直す">タグを整える…</button>
           <button id="rnSort" hidden>直下の曲を振り分ける</button>
           <button id="rnUndoCommit">前回の更新を元に戻す…</button>
           <span class="spacer"></span>
@@ -203,6 +206,69 @@
           <span class="spacer"></span>
           <button id="phCancel">キャンセル</button>
           <button id="phApply" class="primary">削除</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- USB にコピー -->
+    <div id="usbPanel" class="overlay" hidden>
+      <div class="panel wide usb">
+        <div class="row">
+          <h2>USB にコピー</h2>
+          <select id="usVolume" title="取り外せるディスク（USB メモリ・SD カード）だけが出ます"></select>
+          <span id="usInfo" class="note"></span>
+          <span class="spacer"></span>
+          <span class="seg" id="usTab"><button data-tab="copy">コピーする</button><button data-tab="clean">USB を掃除</button></span>
+        </div>
+        <div id="usTools">
+          <div class="row wrap">
+            <input id="usSearch" type="text" placeholder="曲名・チャンネル名で絞り込み" autocomplete="off" spellcheck="false" />
+            <select id="usShow" data-for="copy">
+              <option value="">すべての曲</option><option value="picked">選んだ曲</option><option value="unpicked">外した曲</option>
+              <option value="missing">USB にない・古い曲</option><option value="fixes">文字を直す曲</option><option value="remaining">化けるかもしれない曲</option>
+            </select>
+            <label data-for="clean"><input type="checkbox" id="usOnlyExtra" /> USB にだけある曲（<span id="usExtraN">0</span>）</label>
+            <button id="usAll">表示中を全部選ぶ</button>
+            <button id="usNone">表示中を全部外す</button>
+          </div>
+          <div class="row wrap" data-for="copy">
+            <label><input type="radio" name="usMode" value="replaceAll" /> 全部消して入れ直す</label>
+            <label><input type="radio" name="usMode" value="addNew" /> 増えた曲だけ足す</label>
+            <label title="USB に入れる曲だけ、タイトル（タグ）をファイル名（動画 ID なし）にします"><input type="checkbox" id="usTitle" /> タイトルをファイル名にそろえる</label>
+          </div>
+        </div>
+        <p id="usHelp" class="note"></p>
+        <div id="usList" class="list tall"></div>
+        <div class="row wrap">
+          <button id="usRescan">↻ 調べ直す</button>
+          <progress id="usProgress" hidden></progress>
+          <span id="usStatus" class="note"></span>
+          <button id="usFailures" hidden>くわしく</button>
+          <span class="spacer"></span>
+          <span id="usWhy" class="note warn"></span>
+          <span id="usTotal"></span>
+          <button id="usStop" hidden>中止</button>
+          <button id="usStart" class="primary" data-for="copy">コピーする</button>
+          <button id="usDelete" data-for="clean">選んだ曲を削除…</button>
+          <button id="usDeleteAll" data-for="clean">全部削除…</button>
+          <button id="usClose">閉じる</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- タグを整える -->
+    <div id="tagPanel" class="overlay" hidden>
+      <div class="panel wide usb">
+        <h2>タグを整える</h2>
+        <p class="note">曲の中の情報（車やプレーヤーに出る名前）を直します。ファイル名は変えません。</p>
+        <label><input type="checkbox" id="tgTitle" checked /> タイトルをファイル名（動画 ID なし）にそろえる</label>
+        <label><input type="checkbox" id="tgRepair" checked /> 車のナビなどで化けそうな文字を直す（分かれた濁点・⧸・飾り文字・絵文字）</label>
+        <div id="tgList" class="list tall"></div>
+        <div class="row">
+          <span id="tgStatus" class="note"></span>
+          <span class="spacer"></span>
+          <button id="tgApply" class="primary" disabled>書き換える</button>
+          <button id="tgClose">閉じる</button>
         </div>
       </div>
     </div>

@@ -72,6 +72,7 @@ private struct RenameBody: View {
                 }
             }
         }
+        .onChange(of: model.scope) { model.countRepairs() }
         .onChange(of: model.failures) { showFailures = !model.failures.isEmpty }
         .sheet(item: $editing) { r in RuleEditor(rule: r, model: model, store: store) }
         .sheet(item: $phrases) { p in PhraseSheet(phrases: p.items, model: model, store: store) }
@@ -127,6 +128,10 @@ private struct RenameBody: View {
                 }
                 .frame(maxWidth: 300)
                 Spacer()
+                if model.repairCount > 0 {
+                    Button("化けそうな文字を直す（\(model.repairCount) 曲）") { model.repairNames() }
+                        .help("車のナビなどで化けそうな文字を直します。⧸ は ／ に、飾り文字は普通の英字に。絵文字は消します")
+                }
                 Toggle("変更だけ表示", isOn: $model.showChangedOnly)
                 Button { withAnimation { showRules.toggle() } } label: { Image(systemName: "sidebar.right") }
                     .help("整理の決まりを出す・隠す")

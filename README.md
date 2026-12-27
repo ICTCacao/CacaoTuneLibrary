@@ -13,8 +13,9 @@ YouTube の URL を貼り付けると、音声だけを **m4a（または mp3）
 | まとめて | 複数 URL・再生リスト（設定で全曲）・ドラッグ＆ドロップ・クリップボード（⇧⌘V） |
 | 検索 | URL でなく曲名・アーティスト名を入れて Return すると YouTube を検索し、結果（題名・チャンネル・長さ・再生数・サムネイル）から選んで追加 |
 | お気に入り | チャンネルを登録しておくと、新着だけをまとめて保存できる |
+| USB にコピー | 選んだ曲を、車のナビで化けない名前とタグにして USB メモリに入れる。USB の掃除もできる |
 
-**Windows 版**（Windows 10 / 11）もある（`CacaoTuneLibraryWin/`）。「曲の情報を整える」のほかは、できることは同じで、yt-dlp・ffmpeg・deno は
+**Windows 版**（Windows 10 / 11）もある（`CacaoTuneLibraryWin/`）。「曲の情報を整える」（曲ごとに手で直す窓）のほかは、できることは同じで、yt-dlp・ffmpeg・deno は
 アプリが初回に GitHub から取ってくる（Homebrew は要らない）。保存した曲のカバー画像は、エクスプローラがそのままサムネイルに使う。
 
 ## 入手
@@ -75,7 +76,20 @@ Windows 版では、決まり・記録・索引を `%LOCALAPPDATA%\com.ictcacao.
 **曲の情報を整える**（⇧⌘I、または窓の下のボタン。Mac 版のみ）では、ファイル名とは別に、曲の中の情報（タグ）を直せる。
 タイトル・アーティスト・アルバム・アルバムアーティスト・ジャンル・日付・トラック番号・コメント・説明を、
 1 曲ずつ、または「対象」のチャンネル全体へ検索・置換／まとめて入れる で直し、「書き換える」で一括して書き込む。
-「タイトルをファイル名にそろえる」で、整えたファイル名をタイトルに写せる。書き換えは ffmpeg で、音声とカバー画像はそのまま写す。
+「タイトルをファイル名にそろえる」で、ファイル名とずれている曲だけ、ファイル名をタイトルに写せる。書き換えは ffmpeg で、音声とカバー画像はそのまま写す。
+
+**化けそうな文字を直す**（「ファイル名を整える」のボタン。タグは Mac 版では「曲の情報を整える」、Windows 版では「ファイル名を整える」の中の「タグを整える…」）は、車のナビなどで化けそうな文字を探して直す。
+目安は Shift_JIS（CP932）にある文字かどうか。`⧸` は `／` に、`𝑴` などの飾り文字は普通の英字に、`é` は `e` にし、絵文字は消す。
+タグの「カ＋゛」に分かれた濁点は 1 文字にまとめる。代わりのない漢字（`璐` など）は残して知らせる。
+Windows 版の「タグを整える…」では、タイトルをファイル名にそろえるのも一緒にできる（直す前に、変わるところを一覧で見せる）。
+
+**USB にコピー**（⇧⌘U、Windows は Ctrl+Shift+U、または窓の下のボタン）は、選んだ曲を、文字を直したファイル名とタグにして USB メモリに入れる。保存先の曲は変えない。
+
+- チェックした曲だけをコピーする。チャンネルごと・絞り込んだ表示中の曲ごとにまとめて選べる。外した曲は `~/Library/Application Support/CacaoTuneLibrary/usb-unpicked.json`（Windows は `%LOCALAPPDATA%\com.ictcacao.cacaotunelibrarywin\usb-unpicked.json`）に覚え、次も外れたまま。
+- 方法は「全部消して入れ直す」（初期値）か「増えた曲だけ足す」。書いた曲は読み直して、同じ中身か確かめる。
+- 「USB を掃除」で、選んだ曲だけ、または全部を USB から消せる。消すのは m4a / mp3 と、空になったフォルダだけ。
+- 相手にするのは取り外せるディスク（USB メモリ・SD カード）だけ。外付けの HDD / SSD は一覧に出さない。
+- Windows 版に「取り出す」ボタンはない。タスクバーの「ハードウェアを安全に取り外す」から取り外す。
 
 保存した曲には、アルバム名として「CacaoTuneLibrary」を入れる。名前は設定の「曲の情報（タグ）」→「アルバム名」で変えられ、空にすると入れない。
 
@@ -105,6 +119,8 @@ CacaoTuneLibrary/
     ├── CleanRules.swift           # 整理の決まりと、よく付いている語の検出
     ├── RenameHistory.swift        # 書き換えの記録
     ├── LibraryIndex.swift         # 曲の一覧・カバー画像・タグの索引
+    ├── CarText.swift              # 車のナビで化けそうな文字の予測と修正
+    ├── UsbModel.swift             # USB へのコピーと掃除
     ├── CoverArt.swift             # 同名の jpg を Finder アイコンにする
     ├── Tools.swift                # yt-dlp / ffmpeg / brew の場所探し
     ├── ToolInstaller.swift        # 道具を公式の配布元から取ってくる
@@ -132,9 +148,14 @@ CacaoTuneLibraryWin/
 ├── src/main.ts          # 画面と、yt-dlp の出力の読み取り（Mac 版の AppModel / Downloader と同じ考え方）
 ├── src/rename.ts        # ファイル名を整える（一覧・置換・更新・元に戻す。Mac 版の RenameModel / RenameHistory と同じ考え方）
 ├── src/cleaner.ts       # 整理の決まりと、よく付いている語の検出（Mac 版の CleanRules と同じ結果になるようにそろえる）
+├── src/cartext.ts       # 車のナビで化けそうな文字の予測と修正（Mac 版の CarText と同じ結果になるようにそろえる）
+├── src/tags.ts          # タグの読み書きの形と、直す決まり
+├── src/usb.ts           # USB へのコピーと掃除（Mac 版の UsbModel と同じ考え方）
+├── src/usbview.ts       # 「USB にコピー」と「タグを整える」の画面
 ├── src/favorites.ts     # お気に入りチャンネルと新着の判定（Mac 版の Favorites と同じ考え方）
 ├── src/styles.css
 ├── src-tauri/src/lib.rs # yt-dlp / ffmpeg / curl / tar の起動、保存先の読み取り、ファイルの移動
+├── src-tauri/src/usb.rs # USB メモリ探し・書き込みと確認・削除、タグの書き換え
 ├── src-tauri/tauri.conf.json
 └── make-dist.sh         # ../dist に setup.exe と zip を置く
 ```

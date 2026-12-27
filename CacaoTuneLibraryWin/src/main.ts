@@ -2,6 +2,7 @@
 // 考え方は Mac 版（../CacaoTuneLibrary/*.swift）と同じ。yt-dlp に渡す引数も同じ。
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { sep } from "@tauri-apps/api/path";
 import { open as openDialog, ask, message } from "@tauri-apps/plugin-dialog";
 import { openPath, openUrl } from "@tauri-apps/plugin-opener";
@@ -9,6 +10,7 @@ import { readText } from "@tauri-apps/plugin-clipboard-manager";
 
 import { Favorites, blockedReason, channelURL, videoURL, type ChannelVideo, type FavoriteChannel } from "./favorites";
 import { compile, isLikely, newRule, phraseRule, type CleanRule, type CommonPhrase } from "./cleaner";
+import { bindUsbAndTags, closeTags, isWorking, openTags, openUsb } from "./usbview";
 import { RenameModel, isChanged, videoIDOf, type LibFile, type RnItem } from "./rename";
 
 // ---------------------------------------------------------------- 設定
@@ -650,6 +652,10 @@ function rnRenderStatus() {
   button("rnCommit").disabled = changed === 0 || errors > 0;
   button("rnResetAll").disabled = changed === 0;
   button("rnUndo").disabled = !rn.undoLabel;
+  const garbled = rn.repairCount;
+  button("rnRepair").hidden = garbled === 0;
+  button("rnRepair").textContent = `化けそうな文字を直す（${garbled} 曲）`;
+  button("rnTags").disabled = !rn.targets.length;
   button("rnUndo").title = `${rn.undoLabel ? `「${rn.undoLabel}」の前に戻す` : "置換や決まりをかける前に戻す"}（Ctrl+Alt+Z）`;
   button("rnUndoCommit").disabled = !last;
   button("rnUndoCommit").title = last ? `${fmtDate(last.date)} に書き換えた ${last.pairs.length} 件のファイル名を元に戻す` : "書き換えの記録はありません";
@@ -713,6 +719,8 @@ function bindRename() {
   $("rnOnlyChanged").addEventListener("change", () => { rnOnlyChanged = input("rnOnlyChanged").checked; rnRender(); });
   $("rnToggleRules").addEventListener("click", () => { rnShowRules = !rnShowRules; localStorage.setItem("showRenameRules", rnShowRules ? "1" : "0"); rnRender(); });
   $("rnUndo").addEventListener("click", () => rn.undoEdit());
+  $("rnRepair").addEventListener("click", () => rn.repairNames());
+  $("rnTags").addEventListener("click", () => openTags(rn.targets));
   $("rnResetAll").addEventListener("click", () => rn.resetAll());
   $("rnResetErrors").addEventListener("click", () => rn.resetErrors());
   $("rnRescan").addEventListener("click", () => rn.refresh());
@@ -1111,17 +1119,20 @@ async function main() {
   $("btnOpenFolder").addEventListener("click", async () => { await invoke("ensure_dir", { path: settings.folder }); await openPath(settings.folder); });
   $("btnSettings").addEventListener("click", openSettings);
   $("btnRename").addEventListener("click", openRename);
+  $("btnUsb").addEventListener("click", () => openUsb());
   $("btnClear").addEventListener("click", () => { for (let i = jobs.length - 1; i >= 0; i--) if (!jobs[i].isActive) jobs.splice(i, 1); renderJobs(); });
   document.addEventListener("keydown", (e) => {
     const mod = e.ctrlKey || e.metaKey;   // Windows は Ctrl、Mac で動かすときは ⌘
     if (mod && e.shiftKey && e.key.toLowerCase() === "v") { e.preventDefault(); addFromClipboard(); }
     if (mod && e.shiftKey && e.key.toLowerCase() === "o") { e.preventDefault(); openPath(settings.folder); }
     if (mod && e.shiftKey && e.key.toLowerCase() === "f") { e.preventDefault(); openFavorites(); }
+    if (mod && e.shiftKey && e.key.toLowerCase() === "u") { e.preventDefault(); openUsb(); }
     if (mod && !e.shiftKey && e.key.toLowerCase() === "r") { e.preventDefault(); openRename(); }
     if (mod && e.altKey && e.code === "KeyZ" && !$("renamePanel").hidden) { e.preventDefault(); rn.undoEdit(); }
     if (e.key === "Escape" && !e.isComposing) {
       // 上に重なっている窓から 1 つずつ閉じる
-      const top = ["rulePanel", "phrasePanel"].find((id) => !$(id).hidden);
+      if (!$("tagPanel").hidden) { closeTags(); return; }
+      const top = ["rulePanel", "phrasePanel", "usbPanel"].find((id) => !$(id).hidden);
       if (top) { $(top).hidden = true; return; }
       $("settingsPanel").hidden = true; $("renamePanel").hidden = true; $("searchPanel").hidden = true; $("favPanel").hidden = true;
     }
@@ -1133,6 +1144,11 @@ async function main() {
   bindRename();
   bindSearch();
   bindFavorites();
+  bindUsbAndTags({ folder: () => settings.folder, ffmpeg: () => tools.ffmpeg });
+  // USB への書き込みやタグの書き換えの途中で窓を閉じようとしたら、確かめる
+  await getCurrentWindow().onCloseRequested(async (e) => {
+    if (isWorking() && !await ask("USB メモリやタグの作業の途中です。中止して終了しますか？", { title: "終了", kind: "warning", okLabel: "中止して終了", cancelLabel: "キャンセル" })) e.preventDefault();
+  });
   await favorites.load();
 
   await listen<{ job_id: string; line: string }>("dl-line", (ev) => {
@@ -1158,5 +1174,7 @@ async function main() {
   if (r) await openRename();
   if (r === "rules") rn.runEnabled();
   if (r === "phrases") openPhrases();
+  const u = await invoke<string | null>("usb_override");   // 動作確認用
+  if (u === "tags") { await openRename(); await openTags(rn.targets); } else if (u) await openUsb(u === "clean" ? "clean" : "copy");
 }
 main();

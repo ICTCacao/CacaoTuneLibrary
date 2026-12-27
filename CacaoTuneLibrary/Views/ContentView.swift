@@ -109,6 +109,10 @@ struct ContentView: View {
                     openWindow(id: "tags")
                 } label: { Label("曲の情報を整える", systemImage: "tag") }
                     .help("曲の中のタイトル・アーティスト・アルバムなどを直す（⇧⌘I）")
+                Button {
+                    openWindow(id: "usb")
+                } label: { Label("USB にコピー", systemImage: "car") }
+                    .help("選んだ曲を、車のナビで化けない名前とタグにして USB メモリに入れる（⇧⌘U）")
                 if model.jobs.contains(where: { !$0.isActive }) {
                     Button("終わったものを消す") { model.clearFinished() }
                 }
@@ -131,6 +135,8 @@ struct ContentView: View {
             if ProcessInfo.processInfo.environment["CACAOTUNELIBRARY_TAGS"] != nil { openWindow(id: "tags") }
             // 動作確認用: 「ファイル名を整える」窓を開く
             if ProcessInfo.processInfo.environment["CACAOTUNELIBRARY_RENAME"] != nil { openWindow(id: "rename") }
+            // 動作確認用: 「USB にコピー」の窓を開く
+            if ProcessInfo.processInfo.environment["CACAOTUNELIBRARY_USB"] != nil { openWindow(id: "usb") }
             // 曲の一覧を先に読んでおく（窓を開いたときにすぐ出せるように）
             model.renameModel.open()
         }

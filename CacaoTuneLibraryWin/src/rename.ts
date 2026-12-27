@@ -1,5 +1,6 @@
 // 「ファイル名を整える」の中身（Mac 版 RenameModel.swift / RenameHistory.swift と同じ考え方）。
 // 画面にも Tauri にも触らない。ファイルの読み書きは Deps で受け取る。
+import { repair } from "./cartext.ts";
 import { type CleanRule, type CommonPhrase, applies, applyRules, compile, defaultRules, escapeRegex, escapeTemplate, findPhrases, newRule } from "./cleaner.ts";
 
 export interface LibFile { path: string; channel: string; name: string; ext: string }
@@ -187,6 +188,10 @@ export class RenameModel {
     this.edit("決まり", this.targets, (i) => applyRules(ready, i.newBase, i.channel, this.tidyUp));
   }
   runEnabled() { this.run(this.rules.filter((r) => r.enabled)); }
+
+  /// 車のナビなどで化けそうな文字（⧸・絵文字・飾り文字など）を直す
+  repairNames() { this.edit("化けそうな文字", this.targets, (i) => repair(i.newBase)); }
+  get repairCount() { return this.targets.filter((i) => repair(i.newBase) !== i.newBase).length; }
 
   /// 決まりを試した結果（元 → 新）を数曲
   preview(rule: CleanRule, max = 4): [string, string][] {

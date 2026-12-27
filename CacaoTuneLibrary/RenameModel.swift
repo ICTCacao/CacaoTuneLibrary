@@ -79,6 +79,7 @@ final class RenameModel {
 
     private(set) var changedCount = 0
     private(set) var errorCount = 0
+    private(set) var repairCount = 0   // 化けそうな文字のある曲（対象のうち）
     private(set) var ready = false     // 一覧を 1 度でも出せたか
     private(set) var refreshing = false
     private(set) var folderMissing = false
@@ -251,6 +252,10 @@ final class RenameModel {
 
     func runEnabledRules() { run(store.rules.filter(\.enabled)) }
 
+    /// 車のナビなどで化けそうな文字（⧸・絵文字・飾り文字など）を直す
+    func repairNames() { edit("化けそうな文字") { CarText.repair($0.newBase) } }
+    func countRepairs() { repairCount = targets.filter { CarText.needsRepair($0.newBase) }.count }
+
     /// いまの検索・置換の欄を決まりにする
     func ruleFromSearch() -> CleanRule {
         CleanRule(name: replacement.isEmpty ? "「\(search)」を削除" : "「\(search)」→「\(replacement)」",
@@ -325,6 +330,7 @@ final class RenameModel {
     /// ディスクは見ない（一覧にない同名のファイルがあれば、更新のときに失敗として出る。上書きはしない）
     func validate() {
         func key(_ i: RenameItem, _ base: String) -> String { LibraryIndex.key(i.channel, base + "." + i.ext).lowercased() }
+        countRepairs()
         let changed = items.filter(\.isChanged)
         var current: [String: RenameItem] = [:]
         var names: [String: Int] = [:]

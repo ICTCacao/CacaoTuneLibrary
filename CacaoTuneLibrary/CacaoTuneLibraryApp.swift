@@ -15,10 +15,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let model = Self.model, model.isBusy else { return .terminateNow }
+        guard let model = Self.model, model.isBusy || model.isUsbWorking else { return .terminateNow }
         let alert = NSAlert()
-        alert.messageText = "ダウンロードの途中です"
-        alert.informativeText = "中止して終了しますか？（途中のファイルは残りません）"
+        alert.messageText = model.isUsbWorking ? "USB メモリの作業の途中です" : "ダウンロードの途中です"
+        alert.informativeText = model.isUsbWorking ? "中止して終了しますか？（まだコピーしていない曲は USB に入りません）" : "中止して終了しますか？（途中のファイルは残りません）"
         alert.addButton(withTitle: "中止して終了")
         alert.addButton(withTitle: "キャンセル")
         if alert.runModal() == .alertFirstButtonReturn {
@@ -57,6 +57,11 @@ struct CacaoTuneLibraryApp: App {
                 .environment(model)
         }
         .defaultSize(width: 980, height: 680)
+        Window("USB にコピー", id: "usb") {
+            UsbView()
+                .environment(model)
+        }
+        .defaultSize(width: 940, height: 680)
         Settings {
             SettingsView()
                 .environment(model)
@@ -107,5 +112,7 @@ private struct RenameMenuButton: View {
             .keyboardShortcut("r", modifiers: [.command])
         Button("保存した曲の情報（タイトル・アーティストなど）を整える…") { openWindow(id: "tags") }
             .keyboardShortcut("i", modifiers: [.command, .shift])
+        Button("車で聴く曲を USB にコピー…") { openWindow(id: "usb") }
+            .keyboardShortcut("u", modifiers: [.command, .shift])
     }
 }

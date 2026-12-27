@@ -1,5 +1,6 @@
 // CacaoTuneLibrary Windows 版の Rust 側。外部プロセス（yt-dlp / ffmpeg / curl / tar）の起動と、ファイルの操作を受け持つ。
 // 画面と、yt-dlp の出力の読み取りは src/main.ts（TypeScript）。
+mod usb;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -275,11 +276,13 @@ async fn install_tools(app: AppHandle) -> Result<ToolStatus, String> {
 }
 
 #[derive(Serialize)]
-struct LibFile { path: String, channel: String, name: String, ext: String }
+pub(crate) struct LibFile { path: String, channel: String, name: String, ext: String }
 
 /// 保存先の中の m4a / mp3（直下と、1 段下のチャンネルフォルダ）
 #[tauri::command(async)]
-fn scan_library(folder: String) -> Vec<LibFile> {
+fn scan_library(folder: String) -> Vec<LibFile> { library_files(folder) }
+
+pub(crate) fn library_files(folder: String) -> Vec<LibFile> {
     fn is_audio(p: &Path) -> bool {
         matches!(p.extension().and_then(|e| e.to_str()).map(|e| e.to_lowercase()).as_deref(), Some("m4a") | Some("mp3"))
     }
@@ -423,7 +426,7 @@ fn save_favorites(app: AppHandle, json: String) -> Result<(), String> {
 
 /// 整理の決まり・書き換えの記録・曲の一覧を置くファイル。動作確認用に環境変数 CACAOTUNELIBRARY_SUPPORT で場所を差し替えられる
 fn store_file(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
-    if !["rename-rules", "rename-history", "library-index"].contains(&name) { return Err(format!("知らない名前です: {name}")); }
+    if !["rename-rules", "rename-history", "library-index", "usb-unpicked"].contains(&name) { return Err(format!("知らない名前です: {name}")); }
     let dir = match std::env::var("CACAOTUNELIBRARY_SUPPORT") {
         Ok(d) if !d.is_empty() => PathBuf::from(d),
         _ => app.path().app_local_data_dir().map_err(|e| e.to_string())?,
@@ -478,7 +481,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             tool_status, run_capture, start_download, cancel_download, install_tools,
             scan_library, move_files, path_exists, ensure_dir, remove_file, default_folder, folder_override, search_override, reveal,
-            favorites_override, load_favorites, save_favorites, load_store, save_store, rename_override
+            favorites_override, load_favorites, save_favorites, load_store, save_store, rename_override,
+            usb::usb_volumes, usb::usb_songs, usb::usb_list, usb::usb_copy, usb::usb_clean_parts, usb::usb_delete, usb::usb_override,
+            usb::song_meta, usb::write_song_meta
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -44,13 +44,17 @@ final class TagItem: Identifiable {
     }
 
     func value(_ f: TagField) -> String { values[f] ?? "" }
-    func isChanged(_ f: TagField) -> Bool { (values[f] ?? "") != (original[f] ?? "") }
+    /// 「カ＋゛」と「ガ」の違いも変更とみなす（Swift の == では同じになってしまい、濁点を直しても書き込めない）
+    func isChanged(_ f: TagField) -> Bool { !CarText.same(values[f] ?? "", original[f] ?? "") }
     var isChanged: Bool { TagField.allCases.contains { isChanged($0) } }
     var changedFields: [TagField] { TagField.allCases.filter { isChanged($0) } }
-    /// どこかの項目に、分かれた濁点・半濁点（U+3099 / U+309A）がある
-    var hasDecomposed: Bool {
-        values.values.contains { $0.unicodeScalars.contains { $0.value == 0x3099 || $0.value == 0x309A } }
-    }
+    /// 車のナビなどで化けそうな文字を直した値。ナビに出ないコメント・説明は、分かれた濁点だけをまとめる
+    func repaired(_ f: TagField) -> String { f.isLong ? value(f).precomposedStringWithCanonicalMapping : CarText.repair(value(f)) }
+    var needsRepair: Bool { TagField.allCases.contains { !CarText.same(repaired($0), value($0)) } }
+    /// タイトルにする名前（ファイル名から動画 ID を除き、濁点を 1 文字にまとめたもの）
+    var nameTitle: String { fileBase.precomposedStringWithCanonicalMapping.trimmingCharacters(in: .whitespaces) }
+    /// タイトルがファイル名とずれている（化けそうな文字を直しただけの違いは、ずれとみなさない）
+    var titleDiffers: Bool { !CarText.same(CarText.clean(nameTitle), CarText.clean(value(.title))) }
     /// 一覧に出す名前（タイトルが空ならファイル名）
     var displayTitle: String {
         let t = value(.title).trimmingCharacters(in: .whitespaces)
@@ -175,7 +179,7 @@ final class TagModel {
         }
     }
 
-    private static func plain(_ t: [TagField: String]) -> [String: String] {
+    static func plain(_ t: [TagField: String]) -> [String: String] {
         Dictionary(uniqueKeysWithValues: t.map { ($0.key.rawValue, $0.value) })
     }
 
@@ -204,6 +208,10 @@ final class TagModel {
         case .success(let t): raw = t
         case .failure(let e): return .failure(e)
         }
+        return .success(fields(from: raw))
+    }
+
+    static func fields(from raw: [String: String]) -> [TagField: String] {
         var t: [TagField: String] = [:]
         for f in TagField.allCases {
             if let v = raw[f.rawValue] { t[f] = v }
@@ -211,7 +219,7 @@ final class TagModel {
         // mp4 の説明は desc（description）と ldes（synopsis）の 2 か所にある
         if t[.description] == nil, let s = raw["synopsis"] { t[.description] = s }
         if t[.date] == nil, let y = raw["year"] { t[.date] = y }
-        return .success(t)
+        return t
     }
 
     /// ffmetadata 形式（key=value、\ で = ; # \ 改行をエスケープ）を辞書にする
@@ -270,17 +278,20 @@ final class TagModel {
     /// 対象の曲のタイトルを、いまのファイル名（動画 ID なし）にする。
     /// Mac のディスク（HFS+）のファイル名は「ガ」が「カ＋濁点」に分かれている（NFD）ので、1 文字（NFC）に戻して入れる
     func titleFromFileName() {
-        for i in targets where i.loaded { i.values[.title] = i.fileBase.precomposedStringWithCanonicalMapping }
+        for i in targets where i.loaded && i.titleDiffers { i.values[.title] = i.nameTitle }
     }
 
-    /// 「カ＋濁点」のように分かれた文字（NFD）を含む曲の数（対象のうち）
-    var decomposedCount: Int { targets.filter { $0.loaded && $0.hasDecomposed }.count }
+    /// タイトルがファイル名とずれている曲の数（対象のうち）
+    var titleDiffersCount: Int { targets.filter { $0.loaded && $0.titleDiffers }.count }
 
-    /// 対象の曲のすべての項目で、分かれた濁点・半濁点を 1 文字にそろえる（車のナビなどで □ になるのを防ぐ）
-    func normalizeAll() {
+    /// 化けそうな文字を含む曲の数（対象のうち）
+    var repairCount: Int { targets.filter { $0.loaded && $0.needsRepair }.count }
+
+    /// 対象の曲の、車のナビなどで化けそうな文字を直す（分かれた濁点を 1 文字に、⧸ を ／ に、絵文字を消す、など）
+    func repairAll() {
         for i in targets where i.loaded {
             for f in TagField.allCases where i.values[f] != nil {
-                i.values[f] = i.value(f).precomposedStringWithCanonicalMapping
+                i.values[f] = i.repaired(f)
             }
         }
     }

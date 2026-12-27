@@ -23,6 +23,18 @@ final class AppModel {
         return m
     }
 
+    @ObservationIgnored private var usbCache: UsbModel?
+
+    /// 「USB にコピー」。窓を閉じてもコピーを続けられるよう、アプリが持っておく
+    var usbModel: UsbModel {
+        if let m = usbCache, m.isBusy || (m.folder.path == folder.path && m.ffmpeg == ffmpeg) { return m }
+        let m = UsbModel(folder: folder, ffmpeg: ffmpeg)
+        usbCache = m
+        return m
+    }
+    /// USB へのコピー・削除の途中か
+    var isUsbWorking: Bool { usbCache?.working != nil }
+
     private var downloader: Downloader?
     private var current: DownloadJob?
     /// 待機中の行に題名を出すための軽い問い合わせ（1 件ずつ・ダウンロードとは別に動く）

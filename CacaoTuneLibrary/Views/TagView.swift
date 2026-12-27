@@ -70,12 +70,14 @@ private struct TagBody: View {
                 .frame(maxWidth: 320)
                 Text("\(model.targets.count) 曲").foregroundStyle(.secondary)
                 Spacer()
-                if model.decomposedCount > 0 {
-                    Button("濁点の文字化けを直す（\(model.decomposedCount) 曲）") { model.normalizeAll() }
-                        .help("「カ＋゛」のように分かれた濁点・半濁点を 1 文字（ガ）にそろえます。分かれたままだと、車のナビなどで □ になります")
+                let garbled = model.repairCount, differs = model.titleDiffersCount
+                if garbled > 0 {
+                    Button("化けそうな文字を直す（\(garbled) 曲）") { model.repairAll() }
+                        .help("車のナビなどで化けそうな文字を直します。分かれた濁点（カ＋゛）は 1 文字（ガ）に、⧸ は ／ に、飾り文字は普通の英字に。絵文字は消します")
                 }
-                Button("タイトルをファイル名にそろえる") { model.titleFromFileName() }
-                    .help("対象の曲のタイトルを、いまのファイル名（動画 ID なし）にします")
+                Button(differs > 0 ? "タイトルをファイル名にそろえる（\(differs) 曲）" : "タイトルはファイル名と同じ") { model.titleFromFileName() }
+                    .disabled(differs == 0)
+                    .help("タイトルがファイル名（動画 ID なし）とずれている曲だけ、ファイル名に合わせます")
                 Button("すべて元に戻す") { model.resetAll() }
                     .disabled(model.changedCount == 0)
             }
@@ -267,6 +269,9 @@ private struct TagDetail: View {
                     Button("元に戻す") { item.values[f] = item.original[f] }
                         .buttonStyle(.borderless).font(.caption)
                 }
+            }
+            if !f.isLong, case let bad = CarText.describe(item.value(f)), !bad.isEmpty {
+                Text("車で化けそう: " + bad.joined(separator: "、")).font(.caption).foregroundStyle(.orange)
             }
             if f.isLong {
                 TextEditor(text: binding(f))

@@ -12,6 +12,7 @@
 		196C1A8174F1BBE467214D1F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B516AF8DA4A258105D0F52F1 /* Assets.xcassets */; };
 		1DE00D27DAEE2D4EA566BFD8 /* RuleViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B9F1985300D4590C0DAD921 /* RuleViews.swift */; };
 		30AC7619405157EE102F79AB /* CacaoTuneLibraryApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA43444B77FC5DF94087368C /* CacaoTuneLibraryApp.swift */; };
+		3E05BD19C9413B5E63440880 /* UsbModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A143713C8F1D7947F79EF97 /* UsbModel.swift */; };
 		4962DC81214DFB4EBCA0CDB5 /* RenameView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2CDD9821C79F332D3DC170B /* RenameView.swift */; };
 		4DAAF86AE21C18CCF98C476F /* Search.swift in Sources */ = {isa = PBXBuildFile; fileRef = 915CE42E0AAF224BB9BE422B /* Search.swift */; };
 		516B1593C400D45622302794 /* Prefs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3831A2AFD769A5D01D170A2D /* Prefs.swift */; };
@@ -23,6 +24,7 @@
 		733284A1A0B184EBE1C94DFD /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = 7F150880756484CF7C2E474D /* InfoPlist.strings */; };
 		7A936DD86FED6C0AD0FF3ADE /* ToolInstaller.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D4C9FD9205C138D91D79706 /* ToolInstaller.swift */; };
 		82F5A084C90E43A996CE8976 /* RenameModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6EA6BF2E8C62D69FDEACD61 /* RenameModel.swift */; };
+		8F3295BDFE384BD2CEFE1556 /* CarText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52705050D5A816DC92F0DE83 /* CarText.swift */; };
 		9440953E8EFE14965C6F3417 /* CoverArt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A73B7225BC7C9BDDAF9000A /* CoverArt.swift */; };
 		AB9B677CF4BC560B9B6AB0FF /* TagView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D90381E7C93096783E41FDC /* TagView.swift */; };
 		B770DFAEE8F03A2DF8C7F089 /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = 9F7FFCC224497298A56D2F5A /* LICENSE */; };
@@ -30,6 +32,7 @@
 		BD3A251D18C03A14DE08C8B3 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED4656A472AB74F4A8055410 /* SettingsView.swift */; };
 		CC1E08CB6AA1266BC67E2636 /* RenameHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69D57CDB2E5D17410188EC93 /* RenameHistory.swift */; };
 		D0F6C4E9E6A5D6140520DDD6 /* TagModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4F11F8079D43FF798A88075 /* TagModel.swift */; };
+		D25B40D3130BA4C9756B703F /* UsbView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 564A610628AA06FDE3716538 /* UsbView.swift */; };
 		D3168F0B8B4988365F1813D4 /* Downloader.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBE148AB30E3BDDE4661B684 /* Downloader.swift */; };
 		DE6173FAB358189024AE0F5C /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C5A602E16A02BC059426800 /* AppModel.swift */; };
 		E62790D05C08A6CB00585204 /* SearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29851B80DE5390AFAB46BC18 /* SearchView.swift */; };
@@ -44,6 +47,8 @@
 		333C08FDA7E3772C1B771569 /* Tools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tools.swift; sourceTree = "<group>"; };
 		3831A2AFD769A5D01D170A2D /* Prefs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Prefs.swift; sourceTree = "<group>"; };
 		4D90381E7C93096783E41FDC /* TagView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TagView.swift; sourceTree = "<group>"; };
+		52705050D5A816DC92F0DE83 /* CarText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarText.swift; sourceTree = "<group>"; };
+		564A610628AA06FDE3716538 /* UsbView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsbView.swift; sourceTree = "<group>"; };
 		5717218E06B4ECE1D75CA7C2 /* DownloadJob.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadJob.swift; sourceTree = "<group>"; };
 		66E94B8B6A0AA19CC40406EA /* LibraryIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryIndex.swift; sourceTree = "<group>"; };
 		69D57CDB2E5D17410188EC93 /* RenameHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenameHistory.swift; sourceTree = "<group>"; };
@@ -52,6 +57,7 @@
 		837A6E6EF0ED7D5CFB5D5939 /* ChannelFolders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChannelFolders.swift; sourceTree = "<group>"; };
 		8A73B7225BC7C9BDDAF9000A /* CoverArt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoverArt.swift; sourceTree = "<group>"; };
 		915CE42E0AAF224BB9BE422B /* Search.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Search.swift; sourceTree = "<group>"; };
+		9A143713C8F1D7947F79EF97 /* UsbModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsbModel.swift; sourceTree = "<group>"; };
 		9C5A602E16A02BC059426800 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		9F7FFCC224497298A56D2F5A /* LICENSE */ = {isa = PBXFileReference; path = LICENSE; sourceTree = "<group>"; };
 		A0D8D32105CCCBE6B0023512 /* CleanRules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CleanRules.swift; sourceTree = "<group>"; };
@@ -75,6 +81,7 @@
 			children = (
 				9C5A602E16A02BC059426800 /* AppModel.swift */,
 				DA43444B77FC5DF94087368C /* CacaoTuneLibraryApp.swift */,
+				52705050D5A816DC92F0DE83 /* CarText.swift */,
 				837A6E6EF0ED7D5CFB5D5939 /* ChannelFolders.swift */,
 				A94B6D02BDD3420D955FFCEC /* ChannelSorter.swift */,
 				A0D8D32105CCCBE6B0023512 /* CleanRules.swift */,
@@ -90,6 +97,7 @@
 				D4F11F8079D43FF798A88075 /* TagModel.swift */,
 				6D4C9FD9205C138D91D79706 /* ToolInstaller.swift */,
 				333C08FDA7E3772C1B771569 /* Tools.swift */,
+				9A143713C8F1D7947F79EF97 /* UsbModel.swift */,
 				2B11719A202DFB1AF4E29CA5 /* Resources */,
 				2B6141C084803270FECEBCD8 /* Views */,
 			);
@@ -116,6 +124,7 @@
 				29851B80DE5390AFAB46BC18 /* SearchView.swift */,
 				ED4656A472AB74F4A8055410 /* SettingsView.swift */,
 				4D90381E7C93096783E41FDC /* TagView.swift */,
+				564A610628AA06FDE3716538 /* UsbView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -213,6 +222,7 @@
 			files = (
 				DE6173FAB358189024AE0F5C /* AppModel.swift in Sources */,
 				30AC7619405157EE102F79AB /* CacaoTuneLibraryApp.swift in Sources */,
+				8F3295BDFE384BD2CEFE1556 /* CarText.swift in Sources */,
 				6D6A1D325A6D25C0B585C106 /* ChannelFolders.swift in Sources */,
 				B77F9CB1787497AAD0C1FE2D /* ChannelSorter.swift in Sources */,
 				FAAB978BE3CBB63FCF108FA1 /* CleanRules.swift in Sources */,
@@ -235,6 +245,8 @@
 				AB9B677CF4BC560B9B6AB0FF /* TagView.swift in Sources */,
 				7A936DD86FED6C0AD0FF3ADE /* ToolInstaller.swift in Sources */,
 				55886E780C0EBCD34EC583EC /* Tools.swift in Sources */,
+				3E05BD19C9413B5E63440880 /* UsbModel.swift in Sources */,
+				D25B40D3130BA4C9756B703F /* UsbView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
